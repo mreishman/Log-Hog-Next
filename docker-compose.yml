@@ -1,14 +1,35 @@
 services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: loghog
+      POSTGRES_PASSWORD: loghog
+      POSTGRES_DB: loghog
+    ports:
+      # Published on localhost only, so `npm run dev` on the host can reach it.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - loghog-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U loghog"]
+      interval: 5s
+      retries: 10
+
   loghog:
     build: .
-    image: loghog:local
+    image: loghog-next:local
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
-      - "1337:80"
+      - "1337:1337"
+    environment:
+      DATABASE_URL: postgres://loghog:loghog@db:5432/loghog
+      LOGHOG_ROOTS: /var/www/logs
+      LOGHOG_PASSWORD: ${LOGHOG_PASSWORD:-}
     volumes:
-      - loghog-local:/var/www/html/local
-      - loghog-history:/var/www/html/tmp
-      - ${LOGHOG_LOG_DIR:-/var/www/logs}:/var/www/logs:ro
+      # Read-write so Clear/Trim work; append :ro for view-only.
+      - ${LOGHOG_LOG_DIR:-/var/www/logs}:/var/www/logs
 
 volumes:
-  loghog-local:
-  loghog-history:
+  loghog-pg:

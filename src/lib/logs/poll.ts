@@ -24,6 +24,8 @@ export interface PollResult {
   sig?: FileSignature;
   unchanged?: boolean;
   fileData?: FileContext[];
+  /** "File Info Logging" (enableLogging): trim limit, line count and read time, like the legacy poll.php "data" field. */
+  stats?: string;
 }
 
 /** Per-file settings after folder-level and per-file overrides are merged (legacy pollCheck.php). */
@@ -94,6 +96,7 @@ export async function resolveWatchFiles(entries: Watch[], now = Date.now()): Pro
 export async function pollFile(file: WatchFile, settings: Settings, prev?: FileSignature, force = false, lines?: number): Promise<PollResult> {
   const { path, eff } = file;
   const slice = lines && lines > 0 ? lines : settings.sliceSize;
+  const started = performance.now();
   try {
     const real = await safePath(path);
     const s = await stat(real);
@@ -120,7 +123,12 @@ export async function pollFile(file: WatchFile, settings: Settings, prev?: FileS
       };
       fileData = await Promise.all(extractFileRefs(log).slice(-20).map((r) => contextFor(r, opts)));
     }
-    return { path, log, lineCount: await lineCount(real), sig, fileData };
+    // The server counts the file's lines for "Line count from: PHP" and for File Info Logging; otherwise the browser counts what it loaded.
+    const count = !settings.lineCountFromJS || settings.enableLogging ? await lineCount(real) : undefined;
+    const stats = settings.enableLogging
+      ? `Limit: ${settings.logSizeLimit}(${settings.logSizeLimit + settings.buffer}) ${settings.logTrimType === "lines" ? "lines" : settings.TrimSize} | Line Count: ${count} | Time: ${Math.round(performance.now() - started)}`
+      : undefined;
+    return { path, log, lineCount: settings.lineCountFromJS ? undefined : count, sig, fileData, stats };
   } catch (e) {
     return { path, error: e instanceof Error ? e.message : "Unknown error" };
   }

@@ -36,7 +36,7 @@ const tf = (v: boolean, on: (b: boolean) => void) => (
 );
 
 /* ---------- modal file/folder browser (legacy "Add File" / "Add Folder" popup) ---------- */
-function Browser({ title, folders, start, onAdd, onCancel }: { title: string; folders: boolean; start: string; onAdd: (p: string) => void; onCancel: () => void }) {
+function Browser({ title, folders, start, sortType, onAdd, onCancel }: { title: string; folders: boolean; start: string; sortType: string; onAdd: (p: string) => void; onCancel: () => void }) {
   const [value, setValue] = useState(start);
   const [dir, setDir] = useState("");
   const [entries, setEntries] = useState<{ name: string; type: string }[]>([]);
@@ -49,7 +49,17 @@ function Browser({ title, folders, start, onAdd, onCancel }: { title: string; fo
   }, []);
   // List the typed location, or its parent folder when it names a file / does not exist.
   useEffect(() => { const t = setTimeout(() => void load(value), 200); return () => clearTimeout(t); }, [value, load]);
-  const visible = entries.filter((e) => !folders || e.type === "dir");
+  // "File popup sort" (sortTypeFileFolderPopup): entries matching the typed name go first, exact match, then starts with,
+  // then (startsWithAndcontains) contains, then the rest; "none" keeps the folder order. Matches are highlighted either way.
+  const typed = /[\\/]$/.test(value) ? "" : baseName(value);
+  const rank = (e: { name: string }) => {
+    const n = baseName(e.name);
+    if (!typed || sortType === "none") return 3;
+    if (n === typed) return 0;
+    if (n.startsWith(typed)) return 1;
+    return sortType === "startsWithAndcontains" && n.includes(typed) ? 2 : 3;
+  };
+  const visible = entries.filter((e) => !folders || e.type === "dir").map((e, i) => ({ e, i, r: rank(e) })).sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.e);
   return (
     <div id="popupBG" onClick={onCancel}>
       <div id="popupContent" className="settingsDiv addBorder" style={{ height: 400, marginTop: -200, padding: 10 }} onClick={(e) => e.stopPropagation()}>
@@ -60,9 +70,9 @@ function Browser({ title, folders, start, onAdd, onCancel }: { title: string; fo
         <div style={{ height: 30, paddingLeft: 20 }}>{dir && <a className="link" onClick={() => { const up = parentOf(dir); setValue(up); void load(up); }}>Navigate Up One Folder</a>}{msg && <span style={{ color: "#ff6b6b", marginLeft: 10 }}>{msg}</span>}</div>
         <div className="addBorder" style={{ margin: "0 10px", height: 200, overflow: "auto" }}>
           {visible.length === 0 ? " --- " : visible.map((e) => (
-            <div key={e.name} className="addBorderBottom" style={{ padding: 5, display: "flex", justifyContent: "space-between" }}>
-              <span>{baseName(e.name)}{e.type === "dir" ? "" : ""}</span>
-              <span><a className="linkSmall" onClick={() => setValue(e.name)}>select</a>{e.type === "dir" && <a className="linkSmall" onClick={() => { setValue(e.name + sep(e.name)); void load(e.name); }}>expand</a>}</span>
+            <div key={e.name} className={`addBorderBottom ${typed && baseName(e.name).startsWith(typed) ? "selected noInvert" : ""}`} style={{ padding: 5, display: "flex", justifyContent: "space-between" }}>
+              <span>{baseName(e.name)}</span>
+              <span>{e.name === value ? <a className="linkSmallHover">Selected</a> : <a className="linkSmall" onClick={() => setValue(e.name)}>select</a>}{e.type === "dir" && <a className="linkSmall" onClick={() => { setValue(e.name + sep(e.name)); void load(e.name); }}>expand</a>}</span>
             </div>
           ))}
         </div>
@@ -245,6 +255,7 @@ export function WatchlistPanel({ raw, onChanged, addRequest, more }: { raw: RawS
           title={browse.forRow ? "Select Location" : browse.kind === "file" ? "Add File" : "Add Folder"}
           folders={browse.kind === "folder"}
           start={browse.base ?? ""}
+          sortType={String(raw.sortTypeFileFolderPopup ?? "startsWithAndcontains")}
           onAdd={addPicked}
           onCancel={() => setBrowse(null)}
         />

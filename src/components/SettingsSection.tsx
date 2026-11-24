@@ -12,8 +12,11 @@ interface Props {
 
 const MODULE_KEYS = ["advancedLogFormatEnabled", "backupNumConfigEnabled", "filterEnabled", "enableHistory", "enableMultiLog", "oneLogEnable", "rightClickMenuEnable", "themesEnabled"];
 
-/** Settings that only applied to the PHP server; they have no effect in Log-Hog-Next so they are not shown. */
-const HIDDEN = /^(shellOrPhp|sendCrashInfoPHP|showErrorPhpFileOpen|logTrimMacBSD|successVerifyNum|ipWhitelist|layoutVersion)$/;
+/**
+ * Settings not shown: ones that only applied to the PHP server, and the "Show More" button options, whose
+ * More Info panel had no definitions to show in the original either (its arrOfMoreInfo was always empty).
+ */
+const HIDDEN = /^(shellOrPhp|sendCrashInfoPHP|showErrorPhpFileOpen|logTrimMacBSD|successVerifyNum|ipWhitelist|layoutVersion|logFormatShowMoreButton|logFormatShowMoreExtraInfo)$/;
 
 function Field({ v, value, set }: { v: VarDef; value: unknown; set: (val: unknown) => void }) {
   const text = value === undefined || value === null ? "" : String(value);
@@ -159,11 +162,11 @@ export function SettingsSection({ section, values, onSaved }: Props) {
         {section.name}
         <div className="settingsHeaderButtons">
           {dirty ? <a className="linkSmall" onClick={() => setDraft({})}> Reset Current Changes</a> : <span> No Changes Detected</span>}
-          <a className="linkSmall" onClick={() => void save()}>Save Changes</a> <span>{msg}</span>
+          {(dirty || asBool(values.saveButtonAlwaysVisible)) && <a className="linkSmall" onClick={() => void save()}>Save Changes</a>} <span>{msg}</span>
         </div>
       </div>
       <div className="settingsDiv">
-        {section.menu.id === "settingsMainLogLayout" && <LayoutEditor value={current("logLoadLayout")} layout={String(current("windowConfig") ?? "1x1")} set={set("logLoadLayout")} />}
+        {section.menu.id === "settingsMainLogLayout" && <LayoutEditor value={current("logLoadLayout")} expand={String(values.logLayoutSettingsInfo ?? "expandWithValues")} set={set("logLoadLayout")} />}
         <ul style={{ listStyle: "none", padding: 10, margin: 0 }}>{toList(section.vars).map((r, i) => renderRow(r, i))}</ul>
         {backups && (
           <div style={{ padding: 10 }}>
@@ -324,10 +327,15 @@ function LogPicker({ value, onChange }: { value: string; onChange: (v: string) =
 /**
  * "Multi-Log Layout": which log each window opens with, per layout, in up to three versions (A, B, C).
  * Version A is used on load; B and C are switched to from the session sidebar.
+ * logLayoutSettingsInfo picks which layouts start expanded: all, those with a log set, all if any has one, or none.
  */
-function LayoutEditor({ value, layout, set }: { value: unknown; layout: string; set: (v: unknown) => void }) {
+function LayoutEditor({ value, expand, set }: { value: unknown; expand: string; set: (v: unknown) => void }) {
   const presets = layoutPresets({ logLoadLayout: value });
-  const [shown, setShown] = useState(LAYOUTS.includes(layout) ? layout : "1x1");
+  const hasValue = (l: string) => (presets[l] ?? []).some((w) => w && (w.A || w.B || w.C));
+  const [open, setOpen] = useState<Record<string, boolean>>(() => {
+    const any = LAYOUTS.some(hasValue);
+    return Object.fromEntries(LAYOUTS.map((l) => [l, expand === "all" || (expand === "expandWithValues" && hasValue(l)) || (expand === "expandWithValue" && any)]));
+  });
   const [logs, setLogs] = useState<{ path: string; name: string }[]>([]);
   useEffect(() => {
     void fetch("/api/poll", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sigs: {}, listOnly: true }) })
@@ -335,37 +343,45 @@ function LayoutEditor({ value, layout, set }: { value: unknown; layout: string; 
       .then((d: { files: { path: string; name: string }[] }) => setLogs(d.files))
       .catch(() => setLogs([]));
   }, []);
-  const write = (win: number, letter: LayoutLetter, path: string) => {
+  const write = (lay: string, win: number, letter: LayoutLetter, path: string) => {
     const next: LayoutPresets = JSON.parse(JSON.stringify(presets)) as LayoutPresets;
-    const rows = next[shown] ?? [];
-    for (let i = 0; i < windowCount(shown); i++) rows[i] ??= { A: "", B: "", C: "" };
+    const rows = next[lay] ?? [];
+    for (let i = 0; i < windowCount(lay); i++) rows[i] ??= { A: "", B: "", C: "" };
     rows[win]![letter] = path;
-    next[shown] = rows;
+    next[lay] = rows;
     set(next);
   };
-  const name = (p: string) => logs.find((l) => l.path === p)?.name || p.split(/[\/]/).pop() || p;
+  const name = (p: string) => logs.find((l) => l.path === p)?.name || p.split(/[\\/]/).pop() || p;
   return (
     <div style={{ padding: 10 }}>
-      <span className="settingsBuffer"> Layout: </span>
-      <div className="selectDiv"><select value={shown} onChange={(e) => setShown(e.target.value)}>{LAYOUTS.map((l) => <option key={l} value={l}>{l}</option>)}</select></div>
-      <table style={{ marginTop: 8 }}><tbody>
-        <tr><th>Window</th>{(["A", "B", "C"] as const).map((l) => <th key={l}>{l}</th>)}</tr>
-        {Array.from({ length: windowCount(shown) }, (_, w) => (
-          <tr key={w}>
-            <td>{w + 1}</td>
-            {(["A", "B", "C"] as const).map((letter) => {
-              const cur = presets[shown]?.[w]?.[letter] ?? "";
-              return (
-                <td key={letter}><div className="selectDiv"><select aria-label={`Window ${w + 1} version ${letter}`} value={cur} onChange={(e) => write(w, letter, e.target.value)} style={{ maxWidth: 220 }}>
-                  <option value="">No Log Selected</option>
-                  {logs.map((l) => <option key={l.path} value={l.path}>{l.name || name(l.path)}</option>)}
-                  {cur && !logs.some((l) => l.path === cur) && <option value={cur}>{name(cur)} (not watched)</option>}
-                </select></div></td>
-              );
-            })}
-          </tr>
-        ))}
-      </tbody></table>
+      <span className="linkSmall" onClick={() => setOpen(Object.fromEntries(LAYOUTS.map((l) => [l, true])))}>Show All Options</span>
+      <span className="linkSmall" onClick={() => setOpen(Object.fromEntries(LAYOUTS.map((l) => [l, false])))}>Hide All Options</span>
+      {LAYOUTS.map((lay) => (
+        <div key={lay} className="settingsDiv" style={{ marginTop: 8, padding: 6 }}>
+          <b>{lay}</b>{" "}
+          <span className="linkSmall" onClick={() => setOpen((o) => ({ ...o, [lay]: !o[lay] }))}>{open[lay] ? "Hide Options" : "Show Options"}</span>
+          {open[lay] && (
+            <table style={{ marginTop: 6 }}><tbody>
+              <tr><th>Window</th>{(["A", "B", "C"] as const).map((l) => <th key={l}>{l}</th>)}</tr>
+              {Array.from({ length: windowCount(lay) }, (_, w) => (
+                <tr key={w}>
+                  <td>{w + 1}</td>
+                  {(["A", "B", "C"] as const).map((letter) => {
+                    const cur = presets[lay]?.[w]?.[letter] ?? "";
+                    return (
+                      <td key={letter}><div className="selectDiv"><select aria-label={`${lay} window ${w + 1} version ${letter}`} value={cur} onChange={(e) => write(lay, w, letter, e.target.value)} style={{ maxWidth: 220 }}>
+                        <option value="">No Log Selected</option>
+                        {logs.map((l) => <option key={l.path} value={l.path}>{l.name || name(l.path)}</option>)}
+                        {cur && !logs.some((l) => l.path === cur) && <option value={cur}>{name(cur)} (not watched)</option>}
+                      </select></div></td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody></table>
+          )}
+        </div>
+      ))}
     </div>
   );
 }

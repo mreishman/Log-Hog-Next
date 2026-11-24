@@ -11,7 +11,7 @@ import { formatOptsFrom, Message, reportLevel } from "./LogMessage";
 interface FileMeta { path: string; name: string; group: string; alert: boolean; size?: number }
 interface Sig { size: number; mtimeMs: number; ino: number }
 interface FileContext { match: string; visiblePath: string; line: number; lines?: { n: number; text: string }[]; error?: string; permissions?: string }
-interface Result { path: string; log?: string; error?: string; unchanged?: boolean; lineCount?: number; sig?: Sig; fileData?: FileContext[] }
+interface Result { path: string; log?: string; error?: string; unchanged?: boolean; lineCount?: number; sig?: Sig; fileData?: FileContext[]; stats?: string }
 interface Update { id: number; path: string; name: string; lines: string[]; at: number; fresh: boolean }
 interface Toast { id: number; name: string; path?: string; at: number }
 interface MenuItem { label: string; run: () => void }
@@ -51,7 +51,10 @@ async function copyText(text: string) {
 
 export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
   const [raw, setRaw] = useState(initialRaw);
-  const oneLogOn = asBool(raw.oneLogVisible, true) && !moduleOff(raw, "oneLogEnable");
+  // Session switches in the sidebar's "Header Bar" section start from the saved settings (legacy oneLogVisible / allLogsVisible).
+  const [oneLogShown, setOneLogShown] = useState(asBool(raw.oneLogVisible, true));
+  const [tabsVisible, setTabsVisible] = useState(asBool(raw.allLogsVisible, true));
+  const oneLogOn = oneLogShown && !moduleOff(raw, "oneLogEnable");
   const multiOn = !moduleOff(raw, "enableMultiLog");
   const dirInvert = asBool(raw.logDirectionInvert);
   const filterOn = !moduleOff(raw, "filterEnabled");
@@ -60,7 +63,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
 
   const [files, setFiles] = useState<FileMeta[]>([]);
   const [logs, setLogs] = useState<Record<string, Result>>({});
-  const [fresh, setFresh] = useState<Record<string, number>>({});          // path -> number of new lines (newLine highlight)
+  const [fresh, setFresh] = useState<Record<string, { n: number; at: number }>>({});   // path -> new lines (newLine highlight) and when
   const [unread, setUnread] = useState<Record<string, number>>({});        // path -> new lines since last viewed
   const [updates, setUpdates] = useState<Update[]>([]);
   const [notes, setNotes] = useState<Notification[]>([]);
@@ -91,6 +94,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
   const [failCount, setFailCount] = useState(0);
   const [loading, setLoading] = useState<{ pct: number; info: string; count: string; lines: string[]; hidden: boolean } | null>({ pct: 0, info: "Loading Logs", count: "Loading...", lines: [], hidden: false });
   const [dims, setDims] = useState({ top: 99, h: 700, menuH: 0 });
+  const [vw, setVw] = useState(1920);
   const [groupSel, setGroupSel] = useState("");
   const [newLogs, setNewLogs] = useState<string[]>([]);                    // tabs highlighted by a new-log notification
   const [hiddenLogs, setHiddenLogs] = useState<string[]>([]);              // right-click "Tmp Hide Log"
@@ -115,6 +119,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
   const shownRef = useRef<string[]>([]);              // paths currently visible in a log window
   const knownRef = useRef<Set<string> | null>(null);  // files seen so far (new-log notifications)
   const revealedRef = useRef<Set<string>>(new Set());
+  const selectRef = useRef<(p: string) => void>(() => undefined);   // lets the poll switch logs (autoMoveUpdateLog)
   activeRef.current = active; singlePausedRef.current = singlePaused; rawRef.current = raw; notesRef.current = notes;
   alertRef.current = alertOverride; linesRef.current = extraLines;
 
@@ -130,9 +135,11 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
   /* ---------- layout measurements (the legacy page sized #main from the header/menu) ---------- */
   useEffect(() => {
     const measure = () => {
+      setVw(window.innerWidth);
       const hdrH = headerRef.current?.offsetHeight ?? 50;
       const mh = menuRef.current?.offsetHeight ?? 0;
-      if (menuLoc === "top") { const top = menuRef.current?.getBoundingClientRect().bottom ?? 99; setDims({ top, h: window.innerHeight - top, menuH: 0 }); }
+      if (!tabsVisible) setDims({ top: hdrH, h: window.innerHeight - hdrH, menuH: 0 });
+      else if (menuLoc === "top") { const top = menuRef.current?.getBoundingClientRect().bottom ?? 99; setDims({ top, h: window.innerHeight - top, menuH: 0 }); }
       else if (menuLoc === "bottom") setDims({ top: hdrH, h: window.innerHeight - hdrH - mh, menuH: mh });
       else setDims({ top: hdrH, h: window.innerHeight - hdrH, menuH: 0 });
     };
@@ -140,7 +147,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
     window.addEventListener("resize", measure);
     const t = setTimeout(measure, 100);
     return () => { window.removeEventListener("resize", measure); clearTimeout(t); };
-  }, [files.length, oneLogOn, menuLoc, raw.maxHeightLogTabs, raw.hideEmptyLog, failCount > 0, hiddenLogs.length]);
+  }, [files.length, oneLogOn, menuLoc, raw.maxHeightLogTabs, raw.hideEmptyLog, failCount > 0, hiddenLogs.length, tabsVisible]);
 
   /* ---------- notifications ---------- */
   /** Adds a notification; notificationGroupType merges it with an earlier one for the same log (Never / OnlyRead = unread only / Always). */
@@ -202,10 +209,12 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
       }
       logsRef.current = next;
       setLogs(next);
-      setFresh(freshNow);
+      if (Object.keys(freshNow).length) { const at = Date.now(); setFresh((f) => ({ ...f, ...Object.fromEntries(Object.entries(freshNow).map(([p, n]) => [p, { n, at }])) })); }
       if (bumped.length && !(asBool(rr.oneLogVisibleDisableUpdate) && activeRef.current === ONE_LOG) && asBool(rr.notificationNewLine, true) && asBool(rr.offscreenLogNotify, true)) {
         const badge = asBool(rr.notificationNewLineBadge, true), hl = asBool(rr.notificationNewLineHighlight, true), dd = asBool(rr.notificationNewLineDropdown, true);
-        if (hl) setUnread((u) => { const n = { ...u }; for (const p of bumped) n[p] = (n[p] ?? 0) + (addedBy[p]?.length ?? 1); return n; });
+        // "Auto show log on update": switch to the updated log instead of marking its tab.
+        if (asBool(rr.autoMoveUpdateLog)) selectRef.current(bumped[bumped.length - 1]!);
+        else if (hl) setUnread((u) => { const n = { ...u }; for (const p of bumped) n[p] = (n[p] ?? 0) + (addedBy[p]?.length ?? 1); return n; });
         const cnt = Math.max(1, asNum(rr.notificationPreviewLineCount, 50)), onlyNew = asBool(rr.notificationPreviewOnlyNew);
         const previewOf = (p: string) => (asBool(rr.notificationPreviewShow, true) ? (onlyNew ? addedBy[p] ?? [] : (next[p]?.log ?? "").split("\n")).slice(-cnt) : undefined);
         for (const p of bumped) {
@@ -360,6 +369,16 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, windows, layout, loading === null, dirInvert, menuView === null]);
 
+  /* new-line highlight fades out timeoutHighlight ms after the update (legacy fadeHighlight; the CSS transition does the fade) */
+  useEffect(() => {
+    const entries = Object.entries(fresh);
+    if (!entries.length) return;
+    const ttl = Math.max(0, asNum(raw.timeoutHighlight, 30));
+    const due = Math.min(...entries.map(([, v]) => v.at + ttl)) - Date.now();
+    const t = setTimeout(() => setFresh((f) => Object.fromEntries(Object.entries(f).filter(([, v]) => v.at + ttl > Date.now()))), Math.max(0, due));
+    return () => clearTimeout(t);
+  }, [fresh, raw.timeoutHighlight]);
+
   /* title count */
   useEffect(() => {
     if (loading) return;
@@ -475,6 +494,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
     const seen = new Set<string>();
     return out.filter((x) => { if (!x.viewed) return true; if (seen.has(x.path)) return false; seen.add(x.path); return true; });
   });
+  selectRef.current = (p: string) => select(p);
   const select = (p: string) => {
     setActive(p); setUnread((u) => ({ ...u, [p]: 0 })); setNewLogs((n) => n.filter((x) => x !== p));
     markViewed(p);
@@ -595,12 +615,29 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
   const limit = asBool(raw.filterContentLimit, true);
   const pad = asNum(raw.filterContentLinePadding, 3);
 
+  /* Timestamp layout: dateTextFormatColumn (own column always / on screens wider than 1000px / never),
+     dateTimePadding (gap after the column) and dateTextGroup (blank out a timestamp repeated from the line above). */
+  const groupTs = String(raw.dateTextGroup ?? "true");
+  const colMode = String(raw.dateTextFormatColumn ?? "auto");
+  const tsColumn = colMode === "true" || (colMode === "auto" && vw > 1000);
+  const tsPad = asNum(raw.dateTimePadding, 2);
+  function tsCells(ts: string | null, repeat: boolean, content: React.ReactNode) {
+    if (ts === null) return <td colSpan={3} style={{ whiteSpace: "pre-wrap", padding: 0 }}>{content}</td>;
+    const shown = repeat ? "" : dateBold ? <b>{ts}</b> : ts;
+    if (tsColumn) return <>
+      <td style={{ whiteSpace: "nowrap", width: "1%" }}>{shown}</td>
+      <td style={{ width: tsPad, padding: 0 }} />
+      <td style={{ whiteSpace: "pre-wrap", padding: 0 }}>{content}</td>
+    </>;
+    return <td colSpan={3} style={{ whiteSpace: "pre-wrap", padding: 0 }}>{shown}{shown ? <span style={{ width: 5, display: "inline-block" }} /> : null}{content}</td>;
+  }
+
   function renderLines(path: string, win: number) {
     const r = logs[path];
     const text = r?.error ?? r?.log ?? "";
     if (!text) return null;
     const lines = text.split("\n");
-    const newCount = fresh[path] ?? 0;
+    const newCount = fresh[path]?.n ?? 0;
     let matches: boolean[] | null = null;
     // A window's own filter (toolbar) wins over the header filter, like legacy getFilterTextField(window).
     const needle = filterOn && (winFilter[win] || (searchType === "content" ? filter : ""));
@@ -618,6 +655,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
     if (reveal[path] !== undefined) visible = visible.slice(-reveal[path]);
     if (dirInvert) visible = [...visible].reverse();
     const parsed = visible.map((i) => parseLine(lines[i] ?? "", dateTpl, dateOn));
+    const rawTs = visible.map((i, k) => (lines[i] ?? "").slice(0, Math.max(0, (lines[i] ?? "").length - parsed[k]!.text.length)).trim());
     const sameReport = (a?: number, b?: number) => {
       if (a === undefined || b === undefined) return false;
       const pa = parsed[a]!, pb = parsed[b]!;
@@ -630,6 +668,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
           const pl = parsed[k]!;
           const isMatch = matches?.[i] ?? false;
           const isNew = asBool(raw.highlightNew, true) && i >= lines.length - newCount;
+          const repeatTs = k > 0 && pl.ts !== null && (groupTs === "preFormat" ? rawTs[k] === rawTs[k - 1] : groupTs !== "false" && pl.ts === parsed[k - 1]!.ts);
           const cls = [isMatch && hlLine ? "highlight" : "", isNew ? "newLine" : ""].filter(Boolean).join(" ");
           let content: React.ReactNode = pl.text;
           if (re && isMatch && !invert && asBool(raw.filterContentHighlight, true)) {
@@ -646,9 +685,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
             <Fragment key={i}>
               <tr className={cls} style={{ verticalAlign: "top" }}>
                 <td style={{ width: 31, padding: 0 }} />
-                {pl.ts !== null && <td style={{ whiteSpace: "nowrap", width: "1%" }}>{dateBold ? <b>{pl.ts}</b> : pl.ts}</td>}
-                {pl.ts !== null && <td style={{ width: 2 }} />}
-                <td colSpan={pl.ts === null ? 3 : 1} style={{ whiteSpace: "pre-wrap", padding: 0 }}>{content}</td>
+                {tsCells(pl.ts, repeatTs, content)}
               </tr>
               <tr className="logLinePaddingHeight"><td className="logLineBorder" style={{ padding: 0 }} colSpan={4} /></tr>
             </Fragment>
@@ -661,11 +698,13 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
   /** "Load More" (legacy singleLogLoadMore): shown when the file has more lines than are loaded. */
   function loadMoreLink(path: string) {
     const r = logs[path];
-    if (!r?.log || r.lineCount === undefined) return null;
+    if (!r?.log) return null;
     const loaded = r.log.split("\n").length;
     const asked = extraLines[path] ?? Math.max(1, asNum(raw.sliceSize, 500));
-    if (loaded < asked || r.lineCount <= loaded) return null;   // the whole file (or every grep match) is already loaded
-    return <div style={{ padding: "4px 36px" }}><a className="linkSmall" onClick={() => loadMore(path)}>Load More</a> <span style={{ opacity: 0.7 }}>({loaded} of {r.lineCount} lines)</span></div>;
+    // The whole file (or every grep match) is loaded when fewer lines came back than were asked for.
+    // The server only counts the file's lines when "Line count from" is PHP (lineCountFromJS false).
+    if (loaded < asked || (r.lineCount !== undefined && r.lineCount <= loaded)) return null;
+    return <div style={{ padding: "4px 36px" }}><a className="linkSmall" onClick={() => loadMore(path)}>Load More</a> <span style={{ opacity: 0.7 }}>({r.lineCount !== undefined ? `${loaded} of ${r.lineCount}` : loaded} lines)</span></div>;
   }
 
   function revealIndicator(path: string) {
@@ -725,7 +764,8 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
         <div className={`settingsDiv ${u.fresh && (hl === "body" || hl === "all") ? "newLine" : ""}`} style={{ maxHeight: maxH, overflow: "auto" }}>
           <table className="oneLogTable" width="100%" style={{ borderSpacing: 0 }}><tbody>{u.lines.map((l, i) => {
             const pl = parseLine(l, dateTpl, dateOn);
-            return <tr key={i} style={{ verticalAlign: "top" }}><td style={{ width: 31 }} />{pl.ts !== null && <td style={{ whiteSpace: "nowrap", width: "1%" }}>{dateBold ? <b>{pl.ts}</b> : pl.ts}</td>}<td style={{ whiteSpace: "pre-wrap" }}>{fmt ? <Message text={pl.text} opts={fmt} /> : pl.text}</td></tr>;
+            const repeat = i > 0 && pl.ts !== null && groupTs !== "false" && pl.ts === parseLine(u.lines[i - 1] ?? "", dateTpl, dateOn).ts;
+            return <tr key={i} style={{ verticalAlign: "top" }}><td style={{ width: 31 }} />{tsCells(pl.ts, repeat, fmt ? <Message text={pl.text} opts={fmt} /> : pl.text)}</tr>;
           })}</tbody></table>
         </div>
       </Fragment>
@@ -861,7 +901,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
         )}
       </div>
 
-      <div className="backgroundForMenus" id="menu" ref={menuRef} style={menuStyle()}>
+      <div className="backgroundForMenus" id="menu" ref={menuRef} style={{ ...menuStyle(), ...(tabsVisible ? {} : { display: "none" }) }}>
         {oneLogOn && (
           <a title="oneLog" id="oneLog" className={`oneLogButton buttonColor1 IgnoreAllGroupLogicGroup allGroup index ${winCount === 1 && active === ONE_LOG ? "active" : ""}`} onClick={() => select(ONE_LOG)} style={{ display: "inline-block" }}>
             <span className="currentWindowNum" /> oneLog <span className="menuCounter" />
@@ -880,7 +920,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
         })}
       </div>
 
-      <div id="main" className="addBorder" style={{ height: dims.h, ...(menuLoc === "bottom" ? { bottom: dims.menuH } : {}), ...(menuLoc === "left" ? { left: 180, width: "calc(100% - 180px)" } : menuLoc === "right" ? { width: "calc(100% - 180px)" } : {}) }}>
+      <div id="main" className="addBorder" style={{ height: dims.h, ...(menuLoc === "bottom" ? { bottom: dims.menuH } : {}), ...(!tabsVisible ? {} : menuLoc === "left" ? { left: 180, width: "calc(100% - 180px)" } : menuLoc === "right" ? { width: "calc(100% - 180px)" } : {}) }}>
         {sideOpen && (
           <div id="settingsSideBar" className="fullScreenMenuLeftSidebar" style={{ display: "block", position: "absolute", left: 0, top: 0, bottom: 0, width: 260, overflow: "auto", padding: 10, zIndex: 4 }}>
             <h2>Local Session Settings:</h2>
@@ -902,6 +942,11 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
                 <li><span className="settingsBuffer"> Case Insensitive Search: </span><div className="selectDiv"><select value={String(ci)} onChange={(e) => setCi(e.target.value === "true")}><option value="true">True</option><option value="false">False</option></select></div></li>
                 <li><span className="settingsBuffer"> Invert Search: </span><div className="selectDiv"><select value={String(invert)} onChange={(e) => setInvert(e.target.value === "true")}><option value="true">True</option><option value="false">False</option></select></div></li>
               </ul></>}
+            <h3 className="addBorderBottom">Header Bar</h3>
+            <ul>
+              {!moduleOff(raw, "oneLogEnable") && <li><span className="settingsBuffer"> Show One Log: </span><div className="selectDiv"><select id="oneLogVisible" value={String(oneLogShown)} onChange={(e) => { const on = e.target.value === "true"; setOneLogShown(on); if (!on && active === ONE_LOG) setActive(visibleFiles[0]?.path ?? ""); }}><option value="true">True</option><option value="false">False</option></select></div></li>}
+              <li><span className="settingsBuffer"> Hide Log Tabs: </span><div className="selectDiv"><select id="allLogsVisible" value={String(!tabsVisible)} onChange={(e) => setTabsVisible(e.target.value !== "true")}><option value="true">True</option><option value="false">False</option></select></div></li>
+            </ul>
             {hiddenLogs.length > 0 && <><h3 className="addBorderBottom">Hidden Logs</h3>
               <span className="linkSmall" onClick={() => setHiddenLogs([])}>Show {hiddenLogs.length} hidden log{hiddenLogs.length === 1 ? "" : "s"}</span></>}
           </div>
@@ -937,7 +982,8 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
                           )}
                           {info === path && path && (
                             <div className="settingsDiv" style={{ margin: "5px 5px 5px 36px", padding: 8 }}>
-                              <b>{path}</b><br />{logs[path]?.lineCount ?? "---"} lines · {logs[path]?.sig?.size ?? "?"} bytes · modified {logs[path]?.sig ? new Date(logs[path]!.sig!.mtimeMs).toLocaleString() : "?"}
+                              <b>{path}</b><br />{logs[path]?.lineCount !== undefined ? `${logs[path]!.lineCount} lines` : `${(logs[path]?.log ?? "").split("\n").length} lines loaded`} · {formatBytes(logs[path]?.sig?.size ?? 0)} · modified {logs[path]?.sig ? new Date(logs[path]!.sig!.mtimeMs).toLocaleString() : "?"}
+                              {logs[path]?.stats && <><br />{logs[path]!.stats} ms</>}
                               {" "}<a className="linkSmall" onClick={() => setInfo(null)}>Close</a>
                             </div>
                           )}

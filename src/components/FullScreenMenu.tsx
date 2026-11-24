@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { asBool, GROUPS, moduleOff, sectionsByGroup, type RawSettings } from "@/lib/legacy-settings";
 import { HistoryView } from "./HistoryView";
 import { SettingsSection } from "./SettingsSection";
@@ -26,7 +26,12 @@ interface Props {
 const img = (n: string) => <img className="menuImage mainMenuImage" src={`/img/${n}`} height="30px" alt="" />;
 
 export function FullScreenMenu(p: Props) {
-  const [section, setSection] = useState("settingsMainPoll");
+  const groups = useMemo(() => sectionsByGroup(), []);
+  // "?group=<key>" is a settings page opened on its own (samePageSettings false): only that group's sections are listed.
+  const [onlyGroup] = useState(() => (typeof window === "undefined" ? "" : new URLSearchParams(window.location.search).get("group") ?? ""));
+  const [section, setSection] = useState(() => groups.find((g) => g.key === onlyGroup)?.sections.find((s) => s.menu.display)?.menu.id ?? "settingsMainPoll");
+  const [vw, setVw] = useState(1920);
+  useEffect(() => { const m = () => setVw(window.innerWidth); m(); window.addEventListener("resize", m); return () => window.removeEventListener("resize", m); }, []);
   const [historyKind, setHistoryKind] = useState<"history" | "archive">("history");
   const [addReq, setAddReq] = useState<{ kind: "file" | "folder" | "other"; n: number } | null>(null);
   const [more, setMore] = useState(asBool(p.raw.logShowMoreOptions, false));
@@ -34,20 +39,33 @@ export function FullScreenMenu(p: Props) {
   const [previewId, setPreviewId] = useState<number | null>(null);
   const smallScreen = typeof window !== "undefined" && window.innerWidth < 800 && asBool(p.raw.notificationPreviewHideWidth, true);
   const [aboutTab, setAboutTab] = useState<"about" | "changelog">("about");
-  const groups = useMemo(() => sectionsByGroup(), []);
   const open = p.view !== null;
   if (!open) return null;
 
+  /* sideBarOnlyIcons: "true" = icons only below 1400px and the sub menu across the top below 1000px;
+     "breakpointone" / "breakpointtwo" = always behave as below that width (legacy toggleFullScreenMenuMainContent). */
+  const iconMode = String(p.raw.sideBarOnlyIcons ?? "true");
+  const stacked = iconMode === "breakpointtwo" || vw < 1000;
+  const iconsOnly = stacked || iconMode === "breakpointone" || vw < 1400;
+  const mainW = iconsOnly ? 50 : 200;
+  const samePage = asBool(p.raw.samePageSettings, true) || !!onlyGroup;
+  const openGroup = (key: string) => {
+    const url = `/?menu=settings&group=${encodeURIComponent(key)}`;
+    if (asBool(p.raw.samePageSettingsNewTab, true)) window.open(url, "_blank"); else window.location.href = url;
+  };
+
   const item = (id: string, v: MenuView, label: string, icon: string, hidden = false) => (
     <li id={id} key={id} style={hidden ? { display: "none" } : undefined} className={p.view === v ? "selected" : ""} onClick={() => p.setView(v)} onContextMenu={p.onItemContextMenu ? (e) => p.onItemContextMenu!(v, e) : undefined}>
-      <div className="menuImageDiv">{img(icon)}</div><span className="fullScreenMenuText">{label}</span>
+      <div className="menuImageDiv" title={label}>{img(icon)}</div>{!iconsOnly && <span className="fullScreenMenuText">{label}</span>}
     </li>
   );
 
   const selectedSection = groups.flatMap((g) => g.sections).find((s) => s.menu.id === section);
   const sub = (title: string, children: React.ReactNode) => (
-    <ul className="settingsUl fullScreenMenuUL settingsUlSub" style={{ width: 200, left: 200, position: "absolute", top: 52, bottom: 0, overflowY: "auto", margin: 0, paddingInlineStart: 0 }}>
-      <li className="menuTitle">{title}</li>{children}
+    <ul className="settingsUl fullScreenMenuUL settingsUlSub" style={stacked
+      ? { left: mainW, right: 0, top: 52, height: 34, bottom: "auto", width: "auto", position: "absolute", display: "flex", alignItems: "center", overflowX: "auto", overflowY: "hidden", whiteSpace: "nowrap", margin: 0, paddingInlineStart: 0 }
+      : { width: 200, left: mainW, position: "absolute", top: 52, bottom: 0, overflowY: "auto", margin: 0, paddingInlineStart: 0 }}>
+      {!stacked && <li className="menuTitle">{title}</li>}{children}
     </ul>
   );
 
@@ -60,8 +78,8 @@ export function FullScreenMenu(p: Props) {
         </tr></tbody></table>
       </div>
 
-      <ul id="mainFullScreenMenu" className="settingsUl settingsUlFS fullScreenMenuUL" style={{ width: 200 }}>
-        <li className="menuTitle fullScreenMenuText subMenuTitle">Main Menu</li>
+      <ul id="mainFullScreenMenu" className="settingsUl settingsUlFS fullScreenMenuUL" style={{ width: mainW }}>
+        {!iconsOnly && <li className="menuTitle fullScreenMenuText subMenuTitle">Main Menu</li>}
         {item("mainMenuAbout", "about", "About", "info.png")}
         {item("mainMenuHistory", "history", "History", "history.png", moduleOff(p.raw, "enableHistory"))}
         {item("mainMenuNotifications", "notifications", "Notifications", "notification.png")}
@@ -83,8 +101,11 @@ export function FullScreenMenu(p: Props) {
         <li onClick={() => request("other")}>Add Other</li>
         <li id="condensedLink" onClick={() => setMore((m) => !m)}>{more ? "Show Condensed Options" : "Show More Options"}</li>
       </>)}
-      {p.view === "settings" && sub("Settings", groups.map(({ key, group, sections }) => (
-        <div key={key} style={group.display ? undefined : { display: "none" }}>
+      {p.view === "settings" && !samePage && sub("Settings", groups.filter(({ group, sections }) => group.display && sections.some((s) => s.menu.display)).map(({ key }) => (
+        <li key={key} onClick={() => openGroup(key)}>{GROUPS[key]?.name} <img src="/img/externalLink.png" height="12px" alt="" /></li>
+      )))}
+      {p.view === "settings" && samePage && sub("Settings", groups.filter(({ key }) => !onlyGroup || key === onlyGroup).map(({ key, group, sections }) => (
+        <div key={key} style={group.display ? (stacked ? { display: "contents" } : undefined) : { display: "none" }}>
           <li className="menuTitle fullScreenMenuText subMenuTitle">{GROUPS[key]?.name}</li>
           {sections.filter((s) => s.menu.display).map((s) => (
             <li key={s.menu.id} className={`fullScreenMenuSettingsFormTitle ${section === s.menu.id ? "selected" : ""}`} onClick={() => setSection(s.menu.id)}>{s.menu.name}</li>
@@ -92,7 +113,7 @@ export function FullScreenMenu(p: Props) {
         </div>
       )))}
 
-      <div style={{ position: "absolute", left: p.view === "notifications" ? 200 : 400, right: 0, top: 52, bottom: 0, overflow: "auto" }}>
+      <div style={{ position: "absolute", left: p.view === "notifications" || stacked ? mainW : mainW + 200, right: 0, top: p.view !== "notifications" && stacked ? 86 : 52, bottom: 0, overflow: "auto" }}>
         {p.view === "about" && (aboutTab === "about"
           ? <div className="settingsDiv" style={{ margin: 10, padding: 10 }}><h2>Log-Hog-Next</h2><p>Watch log files and folders from a browser: live tail, filtering, multi-log view, history and archive. Built with Next.js and PostgreSQL.</p></div>
           : <div className="settingsDiv" style={{ margin: 10, padding: 10 }}><h2>Changelog</h2><p>10.0 — rewritten in TypeScript on Next.js; configuration moved to PostgreSQL.</p></div>)}
@@ -111,7 +132,8 @@ export function FullScreenMenu(p: Props) {
             {p.notifications.length > 0 && <div className="notificationButtons"><table className="buttonTable addBorderTop"><tbody><tr><th><span className="linkSmall" onClick={p.onClearNotifications}>Clear</span></th></tr></tbody></table></div>}
           </div>
         )}
-        {p.view === "settings" && selectedSection && <SettingsSection key={selectedSection.menu.id} section={selectedSection} values={p.raw} onSaved={p.onRawChanged} />}
+        {p.view === "settings" && !samePage && <div className="settingsDiv" style={{ margin: 10, padding: 10 }}>Settings open on their own page. Pick a group from the list.</div>}
+        {p.view === "settings" && samePage && selectedSection && <SettingsSection key={selectedSection.menu.id} section={selectedSection} values={p.raw} onSaved={p.onRawChanged} />}
         {p.view === "watchlist" && <WatchlistPanel raw={p.raw} onChanged={p.onWatchChanged} addRequest={addReq} more={more} />}
       </div>
     </div>

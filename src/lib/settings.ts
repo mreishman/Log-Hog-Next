@@ -43,6 +43,8 @@ export const settingsSchema = z.object({
   moduleDisabledList: z.array(z.string()).default([]),
   saveTmpLogOnClear: z.boolean().default(true),
   pauseOnUnfocus: z.boolean().default(true),
+  /** "Line count from": true = the browser counts the lines it loaded (cheaper), false = the server counts the whole file. */
+  lineCountFromJS: z.boolean().default(true),
   logFormatFileEnable: z.boolean().default(false),
   logFormatFileLinePadding: z.number().int().min(0).max(50).default(3),
   logFormatFilePermissions: z.enum(["never", "sometimes", "always"]).default("sometimes"),

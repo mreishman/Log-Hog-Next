@@ -35,6 +35,9 @@ export function settingsCss(raw: RawSettings): string {
   if (logFont && !/^#?fff(fff)?$/i.test(logFont)) logRules.push(`color:${logFont}`);
   if (logRules.length) out.push(`#log td{${logRules.join(";")}}`);
 
+  const headerBg = color(raw.backgroundHeaderColor);   // legacy customCSS.php: header and log tab bar
+  if (headerBg && headerBg.toUpperCase() !== "#222222") out.push(`#menu,.backgroundForMenus{background:${headerBg}}`);
+
   const lbg = color(raw.backgroundColor);
   if (lbg && lbg.toUpperCase() !== "#292929") out.push(`#main,#log,#log td,.log{background:${lbg}}`);
 

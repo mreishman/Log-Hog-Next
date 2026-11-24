@@ -20,13 +20,14 @@ export async function POST(req: Request) {
     const rawS = await getRawSettings();
     const keepHist = Number(rawS.saveTmpLogNum ?? 2);
     const keepArch = String(rawS.saveArchiveLogLimit ?? "true") === "false" ? undefined : Number(rawS.saveArchiveLogNum ?? 5);
-    // History keeps cleared logs, archive keeps deleted ones (legacy tmp/loghogBackup{History,Archive}Logs).
-    if (settings.saveTmpLogOnClear && moduleEnabled(settings, "enableHistory")) {
-      await snapshotFile(path, action === "clear" ? "history" : "archive", undefined, action === "clear" ? keepHist : keepArch);
-    }
+    // "Save a copy" stores one history snapshot and nothing else.
     if (action === "save") {
       await snapshotFile(path, "history", undefined, keepHist);
       return NextResponse.json({ ok: true });
+    }
+    // History keeps cleared logs, archive keeps deleted ones (legacy tmp/loghogBackup{History,Archive}Logs).
+    if (settings.saveTmpLogOnClear && moduleEnabled(settings, "enableHistory")) {
+      await snapshotFile(path, action === "clear" ? "history" : "archive", undefined, action === "clear" ? keepHist : keepArch);
     }
     if (action === "clear") await clearFile(path);
     else await unlink(path);

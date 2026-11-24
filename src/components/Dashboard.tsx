@@ -21,7 +21,7 @@ const toastPos = (l: string): React.CSSProperties => ({
 } as Record<string, React.CSSProperties>)[l] ?? { top: "45%", left: "50%" };
 const label = (f?: FileMeta, raw?: RawSettings) => {
   if (!f) return "";
-  const parts = f.path.split("/").filter(Boolean);
+  const parts = f.path.split(/[\\/]/).filter(Boolean);
   const fmt = String(raw?.logNameFormat ?? "default");
   let n = f.name || parts[parts.length - 1] || f.path;
   if (!f.name || f.name === parts[parts.length - 1]) {
@@ -78,7 +78,15 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
   const singlePausedRef = useRef(singlePaused);
   const [toast, setToast] = useState<string | null>(null);
   const rawRef = useRef(raw);
-  activeRef.current = active; singlePausedRef.current = singlePaused; rawRef.current = raw;
+  const unreadRef = useRef(unread);
+  activeRef.current = active; singlePausedRef.current = singlePaused; rawRef.current = raw; unreadRef.current = unread;
+  /** Page title with the unread count (notificationCountTitle), read from refs so event handlers get current values. */
+  const pageTitle = () => {
+    const rr = rawRef.current;
+    const total = Object.values(unreadRef.current).reduce((a, b) => a + b, 0);
+    const l = String(rr.notificationTitleCountLeftMod ?? "("), r = String(rr.notificationTitleCountRightMod ?? ")");
+    return total && asBool(rr.notificationCountTitle, true) ? `${l}${total}${r} Log-Hog-Next` : "Log-Hog-Next";
+  };
 
   /* ---------- layout measurements (the legacy page sized #main from the header/menu) ---------- */
   useEffect(() => {
@@ -159,6 +167,8 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
         });
       }
       for (const p of Object.keys(sigs.current)) if (!present.has(p)) delete sigs.current[p];
+      // A removed log can no longer be clicked, so its unread count would never clear (and would stay in the title).
+      setUnread((u) => (Object.keys(u).some((p) => !present.has(p)) ? Object.fromEntries(Object.entries(u).filter(([p]) => present.has(p))) : u));
       setActive((cur) => (cur === ONE_LOG || present.has(cur) ? cur : data.files[0]?.path ?? (oneLogOn ? ONE_LOG : "")));
       return data.files;
     } catch (e) {
@@ -218,7 +228,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
       }
     };
     timer = setTimeout(tick, fg);
-    const vis = () => { if (!document.hidden) document.title = "Log-Hog-Next"; };
+    const vis = () => { if (!document.hidden) document.title = pageTitle(); };   // clears the "● Log updated" flash, keeps the count
     document.addEventListener("visibilitychange", vis);
     return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", vis); };
   }, [paused, raw, poll, loading !== null]);
@@ -248,9 +258,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
   /* title count (notificationCountTitle) */
   useEffect(() => {
     if (loading) return;
-    const total = Object.values(unread).reduce((a, b) => a + b, 0);
-    const l = String(raw.notificationTitleCountLeftMod ?? "("), r = String(raw.notificationTitleCountRightMod ?? ")");
-    document.title = total && asBool(raw.notificationCountTitle, true) ? `${l}${total}${r} Log-Hog-Next` : "Log-Hog-Next";
+    document.title = pageTitle();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unread, loading === null]);
 

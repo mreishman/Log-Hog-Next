@@ -144,7 +144,7 @@ export function SettingsSection({ section, values, onSaved }: Props) {
         );
       }
       if ((row.custom ?? "").includes("logSelectedFirstLoad")) {
-        return <li key={i}><span className="settingsBuffer"> First Log Select: </span><input value={String(current("logSelectedFirstLoad") ?? "")} onChange={(e) => set("logSelectedFirstLoad")(e.target.value)} placeholder="path of log to select on load" /></li>;
+        return <li key={i}><LogPicker value={String(current("logSelectedFirstLoad") ?? "")} onChange={set("logSelectedFirstLoad")} /></li>;
       }
       if ((row.custom ?? "").includes("folderColorOptions")) return <li key={i}><FolderColorEditor themes={folderThemes({ folderColorArrays: current("folderColorArrays") })} selected={String(current("currentFolderColorTheme") ?? "")} setThemes={set("folderColorArrays")} setSelected={set("currentFolderColorTheme")} /></li>;
       if (section.menu.id === "fullScreenMenuLogStyle" && i === 0) return <li key={i}><LogStylePreview get={current} /></li>;
@@ -272,5 +272,49 @@ function FolderColorEditor({ themes, selected, setThemes, setSelected }: { theme
         );
       })}
     </div>
+  );
+}
+
+
+/** "First Log Select": shows the chosen log and opens a list of watched logs to pick from. */
+function LogPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [logs, setLogs] = useState<{ path: string; name: string; group: string }[] | null>(null);
+  const [msg, setMsg] = useState("");
+  async function show() {
+    setOpen(true); setMsg("");
+    try {
+      const res = await fetch("/api/poll", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sigs: {}, force: false, listOnly: true }) });
+      if (!res.ok) throw new Error();
+      setLogs(((await res.json()) as { files: { path: string; name: string; group: string }[] }).files);
+    } catch { setLogs([]); setMsg("Could not load the list of logs."); }
+  }
+  const chosen = logs?.find((l) => l.path === value);
+  return (
+    <>
+      <span className="settingsBuffer"> First Log Select: </span>
+      <span title={value} style={{ marginRight: 12 }}>{value ? chosen?.name || value.split(/[\\/]/).pop() || value : "No Log Selected"}</span>
+      <a className="linkSmall" onClick={() => void show()}>Select Log</a>
+      {value && <> <a className="linkSmall" onClick={() => onChange("")}>Clear</a></>}
+      {open && (
+        <div id="popupBG" onClick={() => setOpen(false)}>
+          <div id="popupContent" className="settingsDiv addBorder" style={{ height: 400, marginTop: -200, padding: 10 }} onClick={(e) => e.stopPropagation()}>
+            <div className="settingsHeader" style={{ margin: 0 }}><span>Select the log to show first</span></div>
+            <div className="addBorder" style={{ margin: "10px", height: 290, overflow: "auto" }}>
+              {logs === null && <div style={{ padding: 10 }}>Loading logs…</div>}
+              {msg && <div style={{ padding: 10, color: "#ff6b6b" }}>{msg}</div>}
+              {logs && logs.length === 0 && !msg && <div style={{ padding: 10 }}>No logs are being watched yet. Add one in the Watchlist.</div>}
+              {logs?.map((l) => (
+                <div key={l.path} className={l.path === value ? "selected" : ""} style={{ padding: "6px 10px", cursor: "pointer" }} onClick={() => { onChange(l.path); setOpen(false); }}>
+                  <b>{l.name || l.path.split(/[\\/]/).pop()}</b>{l.group ? <span style={{ color: "var(--muted)" }}> · {l.group}</span> : null}
+                  <div style={{ color: "var(--muted)", fontSize: 12 }}>{l.path}</div>
+                </div>
+              ))}
+            </div>
+            <div style={{ textAlign: "right", padding: "0 10px" }}><a className="linkSmall" onClick={() => setOpen(false)}>Cancel</a></div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

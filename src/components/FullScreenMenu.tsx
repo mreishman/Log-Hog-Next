@@ -19,6 +19,8 @@ interface Props {
   onViewNotification: (n: Notification) => void;
   onRemoveNotification: (id: number) => void;
   onClearNotifications: () => void;
+  /** Right-click on a main menu item (legacy "Open in new window"). */
+  onItemContextMenu?: (v: MenuView, e: React.MouseEvent) => void;
 }
 
 const img = (n: string) => <img className="menuImage mainMenuImage" src={`/img/${n}`} height="30px" alt="" />;
@@ -37,7 +39,7 @@ export function FullScreenMenu(p: Props) {
   if (!open) return null;
 
   const item = (id: string, v: MenuView, label: string, icon: string, hidden = false) => (
-    <li id={id} key={id} style={hidden ? { display: "none" } : undefined} className={p.view === v ? "selected" : ""} onClick={() => p.setView(v)}>
+    <li id={id} key={id} style={hidden ? { display: "none" } : undefined} className={p.view === v ? "selected" : ""} onClick={() => p.setView(v)} onContextMenu={p.onItemContextMenu ? (e) => p.onItemContextMenu!(v, e) : undefined}>
       <div className="menuImageDiv">{img(icon)}</div><span className="fullScreenMenuText">{label}</span>
     </li>
   );

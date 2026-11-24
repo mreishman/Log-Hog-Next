@@ -10,7 +10,8 @@ import { toBytes, trimLines } from "../src/lib/logs/trim";
 import { convertLegacyConfig } from "../src/lib/legacy";
 import { settingsSchema } from "../src/lib/settings";
 import { parseLine } from "../src/lib/lineFormat";
-import { resolveWatchFiles } from "../src/lib/logs/poll";
+import { pollFile, resolveWatchFiles } from "../src/lib/logs/poll";
+import { defaultSettings } from "../src/lib/settings";
 
 let dir: string;
 beforeAll(async () => {
@@ -177,5 +178,14 @@ describe("watch list rules", () => {
     const files = await resolveWatchFiles([entry({ pattern: "wr-direct" }), entry({ id: 2, kind: "file", path: p, name: "Direct" })]);
     expect(files.filter((f) => f.path === p)).toHaveLength(1);
     expect(files.find((f) => f.path === p)?.eff.name).toBe("Direct");
+  });
+
+  it("returns more lines when a larger count is asked for (Load More)", async () => {
+    const p = join(dir, "wr-more.log");
+    await writeFile(p, Array.from({ length: 30 }, (_, i) => `l${i}`).join("\n") + "\n");
+    const [file] = (await resolveWatchFiles([entry({ pattern: "wr-more" })])).filter((f) => f.path === p);
+    const settings = { ...defaultSettings, sliceSize: 10, logFormatFileEnable: false };
+    expect((await pollFile(file!, settings, undefined, true)).log?.split("\n")).toHaveLength(10);
+    expect((await pollFile(file!, settings, undefined, true, 25)).log?.split("\n")).toHaveLength(25);
   });
 });

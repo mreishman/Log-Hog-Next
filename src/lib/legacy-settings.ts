@@ -106,3 +106,16 @@ export function currentFolderTheme(raw: RawSettings): FolderTheme | null {
   const all = folderThemes(raw);
   return all[String(raw.currentFolderColorTheme)] ?? Object.values(all)[0] ?? null;
 }
+
+/* ---- Multi-log layout presets (legacy logLoadLayout): layout -> window -> log path for versions A, B and C ---- */
+export type LayoutLetter = "A" | "B" | "C";
+export type LayoutPresets = Record<string, Record<LayoutLetter, string>[]>;
+export const LAYOUTS = [1, 2, 3].flatMap((r) => [1, 2, 3].map((c) => `${r}x${c}`));
+export const windowCount = (layout: string) => layout.split("x").reduce((a, n) => a * (parseInt(n, 10) || 1), 1);
+export function layoutPresets(raw: RawSettings): LayoutPresets {
+  let v: unknown = raw.logLoadLayout;
+  if (typeof v === "string") { try { v = JSON.parse(v); } catch { v = null; } }
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as LayoutPresets) : {};
+}
+/** Preset log for one window, or "" when none is set. */
+export const presetFor = (p: LayoutPresets, layout: string, win: number, letter: LayoutLetter) => String(p[layout]?.[win]?.[letter] ?? "");

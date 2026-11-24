@@ -1,24 +1,30 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { diffLines } from "@/lib/logs/diff";
-import { asBool, asNum, currentFolderTheme, dateTemplate, moduleOff, warnOn, type RawSettings } from "@/lib/legacy-settings";
+import { asBool, asNum, currentFolderTheme, dateTemplate, LAYOUTS, layoutPresets, moduleOff, presetFor, warnOn, windowCount, type LayoutLetter, type RawSettings } from "@/lib/legacy-settings";
 import { settingsCss } from "@/lib/settingsStyle";
 import { parseLine } from "@/lib/lineFormat";
 import { FullScreenMenu, type MenuView, type Notification } from "./FullScreenMenu";
+import { formatOptsFrom, Message, reportLevel } from "./LogMessage";
 
 interface FileMeta { path: string; name: string; group: string; alert: boolean; size?: number }
 interface Sig { size: number; mtimeMs: number; ino: number }
 interface FileContext { match: string; visiblePath: string; line: number; lines?: { n: number; text: string }[]; error?: string; permissions?: string }
 interface Result { path: string; log?: string; error?: string; unchanged?: boolean; lineCount?: number; sig?: Sig; fileData?: FileContext[] }
 interface Update { id: number; path: string; name: string; lines: string[]; at: number; fresh: boolean }
+interface Toast { id: number; name: string; path?: string; at: number }
+interface MenuItem { label: string; run: () => void }
+interface SavedWindows { layout: string; windows: (string | null)[]; pinned: boolean[] }
 
 const ONE_LOG = "oneLog";
-const icon = (n: string, h = 30, extra: React.CSSProperties = {}) => <img className="menuImage" src={`/img/${n}`} height={`${h}px`} alt="" style={extra} />;
+const MENU_PAGES = ["about", "history", "notifications", "settings", "watchlist"];
+const SAVED_WINDOWS_KEY = "logHogNext.windows";   // legacy cookie "logDisplayArray" / "windowConfig"
 const toastPos = (l: string): React.CSSProperties => ({
   center: { top: "45%", left: "50%", transform: "translateX(-50%)" }, topLeft: { top: 70, left: 16 }, topRight: { top: 70, right: 16 },
   bottomLeft: { bottom: 16, left: 16 }, bottomRight: { bottom: 16, right: 16 },
 } as Record<string, React.CSSProperties>)[l] ?? { top: "45%", left: "50%" };
+const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 const label = (f?: FileMeta, raw?: RawSettings) => {
   if (!f) return "";
   const parts = f.path.split(/[\\/]/).filter(Boolean);
@@ -34,6 +40,14 @@ const label = (f?: FileMeta, raw?: RawSettings) => {
 };
 const formatBytes = (n: number) => { if (n < 1024) return `${n} B`; const u = ["KB", "MB", "GB", "TB"]; let i = -1; do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1); return `${n.toFixed(2)} ${u[i]}`; };
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const msUnit = (raw: RawSettings, k: string) => (String(raw[k]) === "Seconds" ? 1000 : 1);
+const json = (body: unknown) => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+async function copyText(text: string) {
+  try { await navigator.clipboard.writeText(text); return; } catch { /* fall back below */ }
+  const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t); t.select();
+  try { document.execCommand("copy"); } finally { t.remove(); }
+}
 
 export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
   const [raw, setRaw] = useState(initialRaw);
@@ -41,32 +55,50 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
   const multiOn = !moduleOff(raw, "enableMultiLog");
   const dirInvert = asBool(raw.logDirectionInvert);
   const filterOn = !moduleOff(raw, "filterEnabled");
+  const rightClickOn = !moduleOff(raw, "rightClickMenuEnable");
+  const fmt = formatOptsFrom(raw);
 
   const [files, setFiles] = useState<FileMeta[]>([]);
   const [logs, setLogs] = useState<Record<string, Result>>({});
   const [fresh, setFresh] = useState<Record<string, number>>({});          // path -> number of new lines (newLine highlight)
-  const [unread, setUnread] = useState<Record<string, number>>({});
+  const [unread, setUnread] = useState<Record<string, number>>({});        // path -> new lines since last viewed
   const [updates, setUpdates] = useState<Update[]>([]);
   const [notes, setNotes] = useState<Notification[]>([]);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [toastHover, setToastHover] = useState(false);
+  const [flash, setFlash] = useState<string | null>(null);
   const [active, setActive] = useState<string>(oneLogOn ? ONE_LOG : "");
-  const [windows, setWindows] = useState<string[]>([]);                    // multi-log window assignment
+  const [windows, setWindows] = useState<(string | null)[]>([]);           // multi-log: path per window, "" = closed, null/missing = automatic
+  const [pinned, setPinned] = useState<boolean[]>([]);
+  const [letter, setLetter] = useState<LayoutLetter>("A");
   const [layout, setLayout] = useState(String(raw.windowConfig ?? "1x1"));
   const [selectedWin, setSelectedWin] = useState(0);
   const [paused, setPaused] = useState(asBool(raw.pausePoll));
+  const [pauseHidden, setPauseHidden] = useState(asBool(raw.pauseOnNotFocus, true));
   const [singlePaused, setSinglePaused] = useState<Record<string, boolean>>({});
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState("");
   const [filterVisible, setFilterVisible] = useState(false);
+  const [winFilter, setWinFilter] = useState<Record<number, string | undefined>>({});   // per-window filter (undefined = closed)
   const [searchType, setSearchType] = useState(String(raw.filterDefault ?? "content"));
   const [ci, setCi] = useState(asBool(raw.caseInsensitiveSearch, true));
   const [invert, setInvert] = useState(asBool(raw.filterInvert));
   const [sideOpen, setSideOpen] = useState(false);
   const [menuView, setMenuView] = useState<MenuView | null>(null);
+  const [menuSlow, setMenuSlow] = useState<"BGrate" | "Pause" | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [failCount, setFailCount] = useState(0);
   const [loading, setLoading] = useState<{ pct: number; info: string; count: string; lines: string[]; hidden: boolean } | null>({ pct: 0, info: "Loading Logs", count: "Loading...", lines: [], hidden: false });
   const [dims, setDims] = useState({ top: 99, h: 700, menuH: 0 });
   const [groupSel, setGroupSel] = useState("");
+  const [newLogs, setNewLogs] = useState<string[]>([]);                    // tabs highlighted by a new-log notification
+  const [hiddenLogs, setHiddenLogs] = useState<string[]>([]);              // right-click "Tmp Hide Log"
+  const [alertOverride, setAlertOverride] = useState<Record<string, boolean>>({});   // right-click "Enable/Disable Alerts"
+  const [extraLines, setExtraLines] = useState<Record<string, number>>({});          // "Load More"
+  const [reveal, setReveal] = useState<Record<string, number>>({});        // progressive loading: lines shown so far
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  const [logPopup, setLogPopup] = useState<{ win: number; x: number; y: number } | null>(null);
   const menuLoc = ["top", "bottom", "left", "right"].includes(String(raw.logMenuLocation)) ? String(raw.logMenuLocation) : "top";
 
   const headerRef = useRef<HTMLDivElement>(null);
@@ -76,16 +108,23 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
   const activeRef = useRef(active);
   const idRef = useRef(0);
   const singlePausedRef = useRef(singlePaused);
-  const [toast, setToast] = useState<string | null>(null);
   const rawRef = useRef(raw);
-  const unreadRef = useRef(unread);
-  activeRef.current = active; singlePausedRef.current = singlePaused; rawRef.current = raw; unreadRef.current = unread;
-  /** Page title with the unread count (notificationCountTitle), read from refs so event handlers get current values. */
+  const notesRef = useRef(notes);
+  const alertRef = useRef(alertOverride);
+  const linesRef = useRef(extraLines);
+  const shownRef = useRef<string[]>([]);              // paths currently visible in a log window
+  const knownRef = useRef<Set<string> | null>(null);  // files seen so far (new-log notifications)
+  const revealedRef = useRef<Set<string>>(new Set());
+  activeRef.current = active; singlePausedRef.current = singlePaused; rawRef.current = raw; notesRef.current = notes;
+  alertRef.current = alertOverride; linesRef.current = extraLines;
+
+  /** Page title with the notification count (notificationCountVisibleTitle / notificationCountViewedOnly). */
   const pageTitle = () => {
     const rr = rawRef.current;
-    const total = Object.values(unreadRef.current).reduce((a, b) => a + b, 0);
+    const n = notesRef.current;
+    const total = asBool(rr.notificationCountViewedOnly, true) ? n.filter((x) => !x.viewed).length : n.length;
     const l = String(rr.notificationTitleCountLeftMod ?? "("), r = String(rr.notificationTitleCountRightMod ?? ")");
-    return total && asBool(rr.notificationCountTitle, true) ? `${l}${total}${r} Log-Hog-Next` : "Log-Hog-Next";
+    return total && asBool(rr.notificationCountVisibleTitle, true) ? `${l}${total}${r} Log-Hog-Next` : "Log-Hog-Next";
   };
 
   /* ---------- layout measurements (the legacy page sized #main from the header/menu) ---------- */
@@ -101,18 +140,43 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
     window.addEventListener("resize", measure);
     const t = setTimeout(measure, 100);
     return () => { window.removeEventListener("resize", measure); clearTimeout(t); };
-  }, [files.length, oneLogOn, menuLoc, raw.maxHeightLogTabs, raw.hideEmptyLog]);
+  }, [files.length, oneLogOn, menuLoc, raw.maxHeightLogTabs, raw.hideEmptyLog, failCount > 0, hiddenLogs.length]);
+
+  /* ---------- notifications ---------- */
+  /** Adds a notification; notificationGroupType merges it with an earlier one for the same log (Never / OnlyRead = unread only / Always). */
+  const addNote = (path: string, name: string, preview?: string[]) => setNotes((n) => {
+    const mode = String(rawRef.current.notificationGroupType ?? "OnlyRead");
+    const idx = mode === "Never" ? -1 : n.findIndex((x) => x.path === path && (mode === "Always" || !x.viewed));
+    const note: Notification = { id: ++idRef.current, name, path, at: Date.now(), viewed: false, preview };
+    return [note, ...n.filter((_, i) => i !== idx)].slice(0, 50);
+  });
+  const queueToast = (name: string, path?: string) => setToasts((t) => [...t, { id: ++idRef.current, name, path, at: Date.now() }].slice(-20));
 
   /* ---------- polling ---------- */
-  const poll = useCallback(async (force = false, only?: string[]): Promise<FileMeta[]> => {
+  const poll = useCallback(async (force = false, only?: string[], signal?: AbortSignal): Promise<FileMeta[]> => {
     try {
-      const res = await fetch("/api/poll", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sigs: sigs.current, force, only, listOnly: only?.length === 0 }) });
+      const res = await fetch("/api/poll", { ...json({ sigs: sigs.current, force, only, listOnly: only?.length === 0, lines: linesRef.current }), signal });
       if (!res.ok) throw new Error(`Poll failed (${res.status})`);
       const data = (await res.json()) as { files: FileMeta[]; results: Result[] };
       setError(null);
+      setFailCount(0);
       setFiles(data.files);
+      const rr = rawRef.current;
       const present = new Set(data.files.map((f) => f.path));
       const meta = new Map(data.files.map((f) => [f.path, f]));
+      const alertOf = (p: string) => alertRef.current[p] ?? meta.get(p)?.alert ?? false;
+
+      // New log notifications (files that appeared after the first load).
+      if (knownRef.current && asBool(rr.notificationNewLog, true)) {
+        const added = data.files.filter((f) => !knownRef.current!.has(f.path) && alertOf(f.path));
+        for (const f of added) {
+          if (asBool(rr.notificationNewLogHighlight, true)) setNewLogs((n) => [...n, f.path]);
+          if (asBool(rr.notificationNewLogBadge, true)) addNote(f.path, `New Log ${label(f, rr)}`);
+          if (asBool(rr.notificationNewLogDropdown, true) && asBool(rr.notificationInlineShow, true)) queueToast(`New Log ${label(f, rr)}`, f.path);
+        }
+      }
+      if (knownRef.current) knownRef.current = present;
+
       const prev = logsRef.current;
       const next: Record<string, Result> = {};
       for (const [p, v] of Object.entries(prev)) if (present.has(p)) next[p] = v; // files not polled this round keep their log
@@ -129,32 +193,30 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
         if (!skip && !r.unchanged && old && r.log !== old.log) {
           const added = diffLines(old.log ?? "", r.log ?? "").filter((d) => d.op === "inserted").map((d) => d.line);
           freshNow[r.path] = added.length; addedBy[r.path] = added;
-          if (m?.alert && added.length) {
+          if (alertOf(r.path) && added.length) {
             newUpdates.push({ id: ++idRef.current, path: r.path, name: label(m), lines: added.slice(-200), at: Date.now(), fresh: true });
-            if (r.path !== activeRef.current) bumped.push(r.path);
+            // Logs on screen (any multi-log window) are not "unread"; legacy checkIfDisplay.
+            if (!shownRef.current.includes(r.path)) bumped.push(r.path);
           }
         }
       }
       logsRef.current = next;
       setLogs(next);
       setFresh(freshNow);
-      if (bumped.length && !(asBool(rawRef.current.oneLogVisibleDisableUpdate) && activeRef.current === ONE_LOG) && asBool(rawRef.current.notificationNewLine, true) && asBool(rawRef.current.offscreenLogNotify, true)) {
-        const rr = rawRef.current;
+      if (bumped.length && !(asBool(rr.oneLogVisibleDisableUpdate) && activeRef.current === ONE_LOG) && asBool(rr.notificationNewLine, true) && asBool(rr.offscreenLogNotify, true)) {
         const badge = asBool(rr.notificationNewLineBadge, true), hl = asBool(rr.notificationNewLineHighlight, true), dd = asBool(rr.notificationNewLineDropdown, true);
-        if (badge || hl) setUnread((u) => { const n = { ...u }; for (const p of bumped) n[p] = (n[p] ?? 0) + 1; return n; });
-        if (dd) {
-          const cnt = Math.max(1, asNum(rr.notificationPreviewLineCount, 50)), onlyNew = asBool(rr.notificationPreviewOnlyNew);
-          const previewOf = (p: string) => (asBool(rr.notificationPreviewShow, true) ? (onlyNew ? addedBy[p] ?? [] : (next[p]?.log ?? "").split("\n")).slice(-cnt) : undefined);
-          setNotes((n) => [...bumped.map((p) => ({ id: ++idRef.current, name: label(meta.get(p)), path: p, at: Date.now(), viewed: false, preview: previewOf(p) })), ...n].slice(0, 50));
-        }
-        if (asBool(rr.notificationInlineShow, true)) {
-          setToast(`${bumped.map((p) => label(meta.get(p))).slice(0, 3).join(", ")} updated`);
-          setTimeout(() => setToast(null), Math.max(1, asNum(rr.notificationInlineDisplayTime, 3)) * 1000);
+        if (hl) setUnread((u) => { const n = { ...u }; for (const p of bumped) n[p] = (n[p] ?? 0) + (addedBy[p]?.length ?? 1); return n; });
+        const cnt = Math.max(1, asNum(rr.notificationPreviewLineCount, 50)), onlyNew = asBool(rr.notificationPreviewOnlyNew);
+        const previewOf = (p: string) => (asBool(rr.notificationPreviewShow, true) ? (onlyNew ? addedBy[p] ?? [] : (next[p]?.log ?? "").split("\n")).slice(-cnt) : undefined);
+        for (const p of bumped) {
+          const name = label(meta.get(p), rr);
+          if (badge) addNote(p, name, previewOf(p));
+          if (dd && asBool(rr.notificationInlineShow, true)) queueToast(`${name} Update (${addedBy[p]?.length ?? 1})`, p);
         }
         if (asBool(rr.flashTitleUpdateLog) && document.hidden) document.title = "● Log updated";
       }
       if (newUpdates.length) {
-        const max = asNum(rawRef.current.oneLogMaxLength, 50);
+        const max = asNum(rr.oneLogMaxLength, 50);
         setUpdates((u) => {
           const merge = asBool(rawRef.current.oneLogMergeLast);
           const list = [...u.map((x) => ({ ...x, fresh: false }))];
@@ -167,15 +229,43 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
         });
       }
       for (const p of Object.keys(sigs.current)) if (!present.has(p)) delete sigs.current[p];
-      // A removed log can no longer be clicked, so its unread count would never clear (and would stay in the title).
+      // A removed log can no longer be clicked, so its counts and notifications would never clear.
       setUnread((u) => (Object.keys(u).some((p) => !present.has(p)) ? Object.fromEntries(Object.entries(u).filter(([p]) => present.has(p))) : u));
+      setNotes((n) => (n.some((x) => !present.has(x.path)) ? n.filter((x) => present.has(x.path)) : n));
       setActive((cur) => (cur === ONE_LOG || present.has(cur) ? cur : data.files[0]?.path ?? (oneLogOn ? ONE_LOG : "")));
       return data.files;
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Poll failed");
+      const timedOut = e instanceof DOMException && e.name === "AbortError";
+      setError(timedOut ? "Poll request timed out" : e instanceof Error ? e.message : "Poll failed");
+      setFailCount((c) => c + 1);
       return [];
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [oneLogOn]);
+
+  /** Window contents after the first load: last session (logLoadPrevious), else layout preset A, else logSelectedFirstLoad. */
+  const initialWindows = (present: Set<string>) => {
+    const rr = rawRef.current;
+    if (asBool(rr.logLoadPrevious)) {
+      try {
+        const saved = JSON.parse(localStorage.getItem(SAVED_WINDOWS_KEY) ?? "null") as SavedWindows | null;
+        if (saved && LAYOUTS.includes(saved.layout)) {
+          setLayout(saved.layout);
+          setWindows(saved.windows.map((p) => (p && !present.has(p) ? null : p)));
+          setPinned(saved.pinned ?? []);
+          if (saved.layout === "1x1" && saved.windows[0] && present.has(saved.windows[0])) setActive(saved.windows[0]);
+          return;
+        }
+      } catch { /* ignore a bad saved value */ }
+    }
+    const presets = layoutPresets(rr);
+    const lay = String(rr.windowConfig ?? "1x1");
+    const fromPreset = Array.from({ length: windowCount(lay) }, (_, i) => { const p = presetFor(presets, lay, i, "A"); return p && present.has(p) ? p : null; });
+    const first = String(rr.logSelectedFirstLoad ?? "");
+    if (!fromPreset[0] && first && present.has(first)) fromPreset[0] = first;
+    setWindows(fromPreset);
+    if (fromPreset[0]) setActive(fromPreset[0]);
+  };
 
   /* First load: read every log one at a time behind the loading screen (legacy "Loading Logs" progress bar). */
   useEffect(() => {
@@ -194,10 +284,13 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
         await poll(true, [f.path]);
       }
       setStep(100, "Finishing loading");
-      const first = String(rawRef.current.logSelectedFirstLoad ?? "");
-      if (first) setActive((cur) => (logsRef.current[first] ? first : cur));
-      const page = String(rawRef.current.fullScreenMenuDefaultPage ?? "none");   // "none" opens nothing
-      if (["about", "history", "notifications", "settings", "watchlist"].includes(page) && !(page === "history" && moduleOff(rawRef.current, "enableHistory"))) setMenuView(page as MenuView);
+      const present = new Set(list.map((f) => f.path));
+      knownRef.current = present;
+      initialWindows(present);
+      // ?menu=settings opens that page (right-click "Open in new window" on a main menu item).
+      const asked = new URLSearchParams(window.location.search).get("menu") ?? "";
+      const page = MENU_PAGES.includes(asked) ? asked : String(rawRef.current.fullScreenMenuDefaultPage ?? "none");   // "none" opens nothing
+      if (MENU_PAGES.includes(page) && !(page === "history" && moduleOff(rawRef.current, "enableHistory"))) setMenuView(page as MenuView);
       document.title = "Log-Hog-Next";
       setLoading((l) => (l ? { ...l, hidden: true } : l));   // fades out, then removed
       setTimeout(() => !cancelled && setLoading(null), 1500);
@@ -206,32 +299,44 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /* Full screen menu open: after fullScreenMenuPollSwitchDelay seconds, poll at the background rate or pause. */
   useEffect(() => {
-    if (paused || loading) return;
-    const unit = (k: string) => (String(raw[k]) === "Seconds" ? 1000 : 1);
-    const fg = Math.max(100, asNum(raw.pollingRate, 500) * unit("pollingRateType"));
-    const bg = Math.max(100, asNum(raw.backgroundPollingRate, 5000) * unit("backgroundPollingRateType"));
-    const pauseHidden = asBool(raw.pauseOnNotFocus, true);
-    const forceEvery = Math.max(1, asNum(raw.pollForceTrue, 60)), refreshEvery = Math.max(1, asNum(raw.pollRefreshAll, 120));
+    if (menuView === null) { setMenuSlow(null); return; }
+    const t = setTimeout(() => setMenuSlow(String(raw.fullScreenMenuPollSwitchType) === "Pause" ? "Pause" : "BGrate"), Math.max(0, asNum(raw.fullScreenMenuPollSwitchDelay, 0)) * 1000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menuView === null, raw.fullScreenMenuPollSwitchType, raw.fullScreenMenuPollSwitchDelay]);
+
+  useEffect(() => {
+    if (paused || loading || menuSlow === "Pause") return;
+    const fg = Math.max(100, asNum(raw.pollingRate, 500) * msUnit(raw, "pollingRateType"));
+    const bg = Math.max(100, asNum(raw.backgroundPollingRate, 5000) * msUnit(raw, "backgroundPollingRateType"));
+    const rate = () => (document.hidden || menuSlow === "BGrate" ? bg : fg);
+    const refreshOn = asBool(raw.pollRefreshAllBool, true), refreshEvery = Math.max(1, asNum(raw.pollRefreshAll, 120));
+    // Legacy "Force poll refresh after N": a poll that has not answered after N poll intervals is abandoned and a new one starts.
+    const forceOn = asBool(raw.pollForceTrueBool, true), forceAfter = Math.max(1, asNum(raw.pollForceTrue, 60));
     const timeLog = asBool(raw.enablePollTimeLogging);
-    let timer: ReturnType<typeof setTimeout>, count = 0;
+    let timer: ReturnType<typeof setTimeout>, count = 0, stopped = false;
     const tick = () => {
-      if (document.hidden && pauseHidden) timer = setTimeout(tick, bg);
-      else {
-        count++;
-        const force = count % refreshEvery === 0 || count % forceEvery === 0;   // legacy: re-read everything every N polls
-        const t0 = performance.now();
-        void poll(force).finally(() => {
-          if (timeLog) console.log(`[Log-Hog-Next] poll #${count}${force ? " (forced)" : ""}: ${Math.round(performance.now() - t0)}ms`);
-          timer = setTimeout(tick, document.hidden ? bg : fg);
-        });
-      }
+      if (stopped) return;
+      if (document.hidden && pauseHidden) { timer = setTimeout(tick, bg); return; }
+      count++;
+      const force = refreshOn && count % refreshEvery === 0;   // re-read everything every N polls
+      const ctrl = new AbortController();
+      const watchdog = forceOn ? setTimeout(() => ctrl.abort(), forceAfter * fg) : undefined;
+      const t0 = performance.now();
+      void poll(force, undefined, ctrl.signal).finally(() => {
+        clearTimeout(watchdog);
+        if (timeLog) console.log(`[Log-Hog-Next] poll #${count}${force ? " (refresh all)" : ""}: ${Math.round(performance.now() - t0)}ms`);
+        if (!stopped) timer = setTimeout(tick, rate());
+      });
     };
-    timer = setTimeout(tick, fg);
+    timer = setTimeout(tick, rate());
     const vis = () => { if (!document.hidden) document.title = pageTitle(); };   // clears the "● Log updated" flash, keeps the count
     document.addEventListener("visibilitychange", vis);
-    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", vis); };
-  }, [paused, raw, poll, loading !== null]);
+    return () => { stopped = true; clearTimeout(timer); document.removeEventListener("visibilitychange", vis); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paused, raw, poll, loading !== null, menuSlow, pauseHidden]);
 
   /* Logs show their most recent entries: scrolled to the bottom, or to the top when "reverse log text" is on. */
   const scrollLogs = (force: boolean) => {
@@ -255,44 +360,232 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, windows, layout, loading === null, dirInvert, menuView === null]);
 
-  /* title count (notificationCountTitle) */
+  /* title count */
   useEffect(() => {
     if (loading) return;
     document.title = pageTitle();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [unread, loading === null]);
+  }, [notes, loading === null, raw]);
 
-  /** Page the full-screen menu opens on: the fullScreenMenuDefaultPage setting, or no page when it is "none". */
-  const defaultMenuPage = (): MenuView => {
-    const page = String(raw.fullScreenMenuDefaultPage ?? "none");
-    return (["about", "history", "notifications", "settings", "watchlist"].includes(page) && !(page === "history" && moduleOff(raw, "enableHistory")) ? page : "none") as MenuView;
+  /* inline notifications: one at a time for notificationInlineDisplayTime seconds, held while hovered, not while the full screen menu is open */
+  const toastNow = menuView === null ? toasts[0] : undefined;
+  useEffect(() => {
+    if (!toastNow || toastHover) return;
+    const t = setTimeout(() => setToasts((q) => q.filter((x) => x.id !== toastNow.id)), Math.max(1, asNum(raw.notificationInlineDisplayTime, 3)) * 1000);
+    return () => clearTimeout(t);
+  }, [toastNow, toastHover, raw.notificationInlineDisplayTime]);
+  useEffect(() => { if (!flash) return; const t = setTimeout(() => setFlash(null), 1500); return () => clearTimeout(t); }, [flash]);
+
+  /* context menu closes on click, Escape and resize */
+  useEffect(() => {
+    if (!ctxMenu && !logPopup) return;
+    const close = () => { setCtxMenu(null); setLogPopup(null); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    window.addEventListener("click", close); window.addEventListener("resize", close); window.addEventListener("keyup", key);
+    return () => { window.removeEventListener("click", close); window.removeEventListener("resize", close); window.removeEventListener("keyup", key); };
+  }, [ctxMenu, logPopup]);
+
+  /* ---------- multi-log windows ---------- */
+  const [rows, cols] = layout.split("x").map((n) => parseInt(n, 10) || 1) as [number, number];
+  const winCount = multiOn ? rows * cols : 1;
+  const visibleFiles = files.filter((f) => !hiddenLogs.includes(f.path));
+  /** Log shown in each window: the chosen one, or (when not chosen) the first visible log not already shown. */
+  const winPaths: string[] = (() => {
+    if (winCount === 1) return [active];
+    const out: string[] = [];
+    const taken = new Set(windows.slice(0, winCount).filter((p): p is string => !!p));
+    const pool = visibleFiles.map((f) => f.path).filter((p) => !taken.has(p));
+    for (let i = 0; i < winCount; i++) {
+      const w = windows[i];
+      out.push(w === "" ? "" : w ? w : pool.shift() ?? "");
+    }
+    return out;
+  })();
+  shownRef.current = loading ? [] : winPaths.filter((p) => p && p !== ONE_LOG);
+
+  // Remember the window setup (restored on load when logLoadPrevious is on).
+  useEffect(() => {
+    if (loading) return;
+    try { localStorage.setItem(SAVED_WINDOWS_KEY, JSON.stringify({ layout, windows: winCount === 1 ? [active === ONE_LOG ? null : active] : winPaths, pinned } satisfies SavedWindows)); } catch { /* storage full or blocked */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout, windows, pinned, active, loading === null]);
+
+  /** Apply layout preset `ltr` to `lay`. clearAll empties unpinned windows that have no preset; otherwise they keep their log. */
+  const applyPreset = (lay: string, ltr: LayoutLetter, clearAll: boolean, base: (string | null)[]) => {
+    const presets = layoutPresets(raw);
+    const present = new Set(files.map((f) => f.path));
+    return Array.from({ length: windowCount(lay) }, (_, i) => {
+      if (pinned[i]) return base[i] ?? null;
+      const p = presetFor(presets, lay, i, ltr);
+      if (p && present.has(p)) return p;
+      return clearAll ? null : base[i] ?? null;
+    });
+  };
+  /** Layout dropdown (legacy generateWindowDisplay with logSwitchKeepCurrent / logSwitchABCClearAll). */
+  const changeLayout = (lay: string) => {
+    const keep = String(raw.logSwitchKeepCurrent ?? "true"), clearAll = asBool(raw.logSwitchABCClearAll);
+    const current = winCount === 1 ? [active === ONE_LOG ? null : active] : winPaths;
+    let next: (string | null)[];
+    if (keep === "true") next = current.map((p, i) => (pinned[i] || p ? p : null));
+    else if (keep === "onlyIfPresetDefined") next = applyPreset(lay, letter, clearAll, current);
+    else next = applyPreset(lay, letter, true, current.map((p, i) => (pinned[i] ? p : null)));
+    setLayout(lay);
+    setWindows(next.slice(0, windowCount(lay)));
+    setPinned((p) => p.slice(0, windowCount(lay)));
+    if (selectedWin >= windowCount(lay)) setSelectedWin(0);
+    if (lay === "1x1" && next[0]) setActive(next[0]);
+  };
+  /** Layout version A / B / C (legacy swapLayoutLetters); "Reset Selection" re-applies the current one. */
+  const switchLetter = (ltr: LayoutLetter) => {
+    setLetter(ltr);
+    const next = applyPreset(layout, ltr, asBool(raw.logSwitchABCClearAll), winPaths);
+    setWindows(next);
+    if (winCount === 1 && next[0]) setActive(next[0]);
+  };
+  /** "Save Current Layout To A / B / C" (legacy saveLayoutTo). */
+  const saveLayoutTo = async (ltr: LayoutLetter) => {
+    const presets = layoutPresets(raw);
+    const rowsFor = Array.from({ length: winCount }, (_, i) => ({ A: "", B: "", C: "", ...(presets[layout]?.[i] ?? {}) }));
+    winPaths.forEach((p, i) => { rowsFor[i]![ltr] = p === ONE_LOG ? "" : p; });
+    const res = await fetch("/api/settings", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ logLoadLayout: { ...presets, [layout]: rowsFor } }) });
+    if (res.ok) { setRaw((await res.json()) as RawSettings); setFlash(`Saved layout ${layout} to ${ltr}`); }
+  };
+  const putInWindow = (win: number, p: string) => {
+    if (winCount === 1) { select(p); return; }
+    // Start from what is on screen so automatically filled windows keep their log instead of shifting.
+    const n = [...winPaths];
+    for (let i = 0; i < winCount; i++) if (i !== win && n[i] === p) n[i] = "";
+    n[win] = p;
+    setWindows(n);
+    setUnread((u) => ({ ...u, [p]: 0 }));
+    markViewed(p);
+  };
+  /** Close a window (legacy removeLogFromDisplay): back to oneLog in a single window, otherwise the window is emptied. */
+  const closeWindow = (win: number) => {
+    if (winCount === 1) { setActive(oneLogOn ? ONE_LOG : ""); return; }
+    const n = [...winPaths]; n[win] = ""; setWindows(n);
+    setPinned((p) => { const n = [...p]; n[win] = false; return n; });
   };
 
   /* ---------- actions ---------- */
+  /** Marks a log's notifications viewed; with OnlyRead grouping, viewed notifications of one log collapse into one. */
+  const markViewed = (p: string) => setNotes((n) => {
+    const out = n.map((x) => (x.path === p ? { ...x, viewed: true } : x));
+    if (String(rawRef.current.notificationGroupType ?? "OnlyRead") !== "OnlyRead") return out;
+    const seen = new Set<string>();
+    return out.filter((x) => { if (!x.viewed) return true; if (seen.has(x.path)) return false; seen.add(x.path); return true; });
+  });
   const select = (p: string) => {
-    setActive(p); setUnread((u) => ({ ...u, [p]: 0 }));
-    setNotes((n) => n.map((x) => (x.path === p ? { ...x, viewed: true } : x)));
-    if (layout !== "1x1" && p !== ONE_LOG) setWindows((w) => { const n = [...w]; n[selectedWin] = p; return n; });
+    setActive(p); setUnread((u) => ({ ...u, [p]: 0 })); setNewLogs((n) => n.filter((x) => x !== p));
+    markViewed(p);
+    if (winCount > 1 && p !== ONE_LOG) putInWindow(selectedWin, p);
   };
   const act = async (action: "clear" | "delete", path: string) => {
     if (!path || path === ONE_LOG) return;
     if (action === "delete" && warnOn(raw, "deleteLog") && !confirm(`Delete ${path}?`)) return;
-    const res = await fetch("/api/actions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, path }) });
+    const res = await fetch("/api/actions", json({ action, path }));
     if (!res.ok) setError(((await res.json()) as { error?: string }).error ?? "Action failed");
     await poll(true);
   };
-  const saveSnapshot = async (path: string) => { await fetch("/api/actions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "save", path }) }); };
-  const clearAll = async () => {
-    const mode = String(raw.truncateLog);
-    if (mode === "false") return void act("clear", active);
+  const saveSnapshot = async (path: string) => { await fetch("/api/actions", json({ action: "save", path })); setFlash("Saved a copy to history"); };
+  const clearAllNow = async () => {
     if (warnOn(raw, "blankFolder") && !confirm("Clear all logs?")) return;
-    for (const f of files) await fetch("/api/actions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "clear", path: f.path }) });
+    for (const f of files) await fetch("/api/actions", json({ action: "clear", path: f.path }));
     if (asBool(raw.oneLogAllLogClear)) setUpdates([]);
     await poll(true);
+  };
+  const currentLog = () => (winCount === 1 ? active : winPaths[selectedWin] ?? "");
+  const clearAll = async () => {
+    if (String(raw.truncateLog) === "false") return void act("clear", currentLog());
+    await clearAllNow();
   };
   const refresh = async () => { setRefreshing(true); await poll(true); setRefreshing(false); };
   const reloadRaw = (r: RawSettings) => { setRaw(r); };
   const refetchRaw = async () => { const r = await fetch("/api/settings"); if (r.ok) setRaw((await r.json()) as RawSettings); await poll(true); };
+  const loadMore = (path: string) => {
+    const slice = Math.max(1, asNum(raw.sliceSize, 500));
+    const n = (linesRef.current[path] ?? slice) + slice;
+    linesRef.current = { ...linesRef.current, [path]: n };
+    setExtraLines(linesRef.current);
+    void poll(true, [path]);
+  };
+  const removeAlerts = (p: string) => { setNotes((n) => n.filter((x) => x.path !== p)); setUnread((u) => ({ ...u, [p]: 0 })); setNewLogs((n) => n.filter((x) => x !== p)); };
+
+  /* ---------- right-click menus (legacy RightClickMenu module) ---------- */
+  const openMenu = (e: React.MouseEvent, items: MenuItem[]) => {
+    if (!rightClickOn) return;
+    e.preventDefault(); e.stopPropagation();
+    setLogPopup(null);
+    setCtxMenu({ x: Math.min(e.clientX, window.innerWidth - 200), y: Math.min(e.clientY, window.innerHeight - 34 * items.length - 10), items });
+  };
+  const logMenu = (f: FileMeta): MenuItem[] => {
+    const alertsOn = alertOverride[f.path] ?? f.alert;
+    return [
+      ...(notes.some((n) => n.path === f.path) ? [{ label: "Remove Alert", run: () => removeAlerts(f.path) }] : []),
+      { label: "Copy Filepath", run: () => void copyText(f.path) },
+      { label: "Copy File Name", run: () => void copyText(baseName(f.path)) },
+      { label: alertsOn ? "Disable Alerts" : "Enable Alerts", run: () => setAlertOverride((a) => ({ ...a, [f.path]: !alertsOn })) },
+      { label: "Delete Log", run: () => void act("delete", f.path) },
+      { label: "Clear Log", run: () => void act("clear", f.path) },
+      { label: "Tmp Hide Log", run: () => { setHiddenLogs((h) => [...h, f.path]); if (active === f.path) setActive(oneLogOn ? ONE_LOG : ""); setWindows((w) => w.map((p) => (p === f.path ? null : p))); } },
+    ];
+  };
+  const clearMenu: MenuItem[] = [
+    { label: "Delete Current Log", run: () => void act("delete", currentLog()) },
+    { label: "Clear Current Log", run: () => void act("clear", currentLog()) },
+    { label: "Clear All Logs", run: () => void clearAllNow() },
+  ];
+  const pauseMenu: MenuItem[] = [{ label: "Toggle pause on unfocus", run: () => { setPauseHidden(!pauseHidden); setFlash(pauseHidden ? "Toggled off auto pause in background" : "Toggled on auto pause in background"); } }];
+  const notificationMenu: MenuItem[] = [{ label: "Clear All Notifications", run: () => { setNotes([]); setUnread({}); } }];
+  const searchMenu: MenuItem[] = [{ label: "Toggle search type", run: () => setSearchType((t) => (t === "content" ? "title" : "content")) }];
+
+  /* ---------- progressive loading (logLoadType "Visible - Poll") ---------- */
+  const progressive = String(raw.logLoadType ?? "Full") === "Visible - Poll";
+  const step = Math.max(1, asNum(raw.logLoadPollLineSize, 250));
+  const shownKey = shownRef.current.join("\n");
+  useEffect(() => {
+    if (!progressive || loading) return;
+    const start: Record<string, number> = {};
+    // a log that left the screen loads progressively again next time it is shown
+    for (const p of [...revealedRef.current]) if (!shownRef.current.includes(p)) revealedRef.current.delete(p);
+    for (const p of shownRef.current) {
+      if (revealedRef.current.has(p)) continue;
+      revealedRef.current.add(p);
+      const total = (logsRef.current[p]?.log ?? "").split("\n").length;
+      if (total > step) start[p] = step;
+    }
+    if (Object.keys(start).length) setReveal((r) => ({ ...r, ...start }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shownKey, progressive, loading === null, logs]);
+  useEffect(() => {
+    if (!Object.keys(reveal).length) return;
+    const pauseBg = asBool(raw.logLoadPauseOnNotFocus);
+    const fg = Math.max(1, asNum(raw.logLoadPollRate, 10) * msUnit(raw, "logLoadPollRateType"));
+    const bg = Math.max(1, asNum(raw.logLoadPollBackgroundRate, 100) * msUnit(raw, "logLoadPollBackgroundRateType"));
+    const t = setTimeout(() => {
+      if (document.hidden && pauseBg) return setReveal((r) => ({ ...r }));
+      // remember each window's distance from the bottom so revealing older lines does not move the view
+      document.querySelectorAll<HTMLElement>("[data-logscroll]").forEach((el) => { el.dataset.bottomOff = String(el.scrollHeight - el.scrollTop); });
+      setReveal((r) => {
+        const n: Record<string, number> = {};
+        for (const [p, v] of Object.entries(r)) {
+          const total = (logsRef.current[p]?.log ?? "").split("\n").length;
+          if (v + step < total) n[p] = v + step;
+        }
+        return n;
+      });
+    }, document.hidden ? bg : fg);
+    return () => clearTimeout(t);
+  }, [reveal, step, raw]);
+  useLayoutEffect(() => {
+    if (!progressive) return;
+    const toBottom = asBool(raw.logLoadForceScrollToBot);
+    document.querySelectorAll<HTMLElement>("[data-logscroll]").forEach((el) => {
+      if (toBottom) el.scrollTop = dirInvert ? 0 : el.scrollHeight;
+      else if (!dirInvert && el.dataset.bottomOff) el.scrollTop = el.scrollHeight - Number(el.dataset.bottomOff);
+      delete el.dataset.bottomOff;
+    });
+  }, [reveal, progressive, dirInvert, raw.logLoadForceScrollToBot]);
 
   /* ---------- log rendering ---------- */
   const dateTpl = dateTemplate(raw) ?? "MM/|DD/|YYYY |hh:|mm:|ss";
@@ -302,14 +595,15 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
   const limit = asBool(raw.filterContentLimit, true);
   const pad = asNum(raw.filterContentLinePadding, 3);
 
-  function renderLines(path: string) {
+  function renderLines(path: string, win: number) {
     const r = logs[path];
     const text = r?.error ?? r?.log ?? "";
     if (!text) return null;
-    let lines = text.split("\n");
+    const lines = text.split("\n");
     const newCount = fresh[path] ?? 0;
     let matches: boolean[] | null = null;
-    const needle = filterOn && searchType === "content" ? filter : "";
+    // A window's own filter (toolbar) wins over the header filter, like legacy getFilterTextField(window).
+    const needle = filterOn && (winFilter[win] || (searchType === "content" ? filter : ""));
     let re: RegExp | null = null;
     if (needle) {
       re = new RegExp(esc(needle), ci ? "gi" : "g");
@@ -321,12 +615,19 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
       const m = matches;
       visible = limit ? idx.filter((i) => { for (let k = Math.max(0, i - pad); k <= Math.min(lines.length - 1, i + pad); k++) if (m[k]) return true; return false; }) : idx;
     }
+    if (reveal[path] !== undefined) visible = visible.slice(-reveal[path]);
     if (dirInvert) visible = [...visible].reverse();
-    lines = lines.slice();
+    const parsed = visible.map((i) => parseLine(lines[i] ?? "", dateTpl, dateOn));
+    const sameReport = (a?: number, b?: number) => {
+      if (a === undefined || b === undefined) return false;
+      const pa = parsed[a]!, pb = parsed[b]!;
+      const la = reportLevel(pa.text);
+      return !!la && la === reportLevel(pb.text) && pa.ts === pb.ts;
+    };
     return (
       <table width="100%" style={{ borderSpacing: 0 }}><tbody>
-        {visible.map((i) => {
-          const pl = parseLine(lines[i] ?? "", dateTpl, dateOn);
+        {visible.map((i, k) => {
+          const pl = parsed[k]!;
           const isMatch = matches?.[i] ?? false;
           const isNew = asBool(raw.highlightNew, true) && i >= lines.length - newCount;
           const cls = [isMatch && hlLine ? "highlight" : "", isNew ? "newLine" : ""].filter(Boolean).join(" ");
@@ -338,10 +639,12 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
               last = m.index + m[0].length; if (m[0].length === 0) re.lastIndex++;
             }
             parts.push(pl.text.slice(last)); content = parts;
+          } else if (fmt && !r?.error) {
+            content = <Message text={pl.text} opts={fmt} ctx={{ prevSameReport: sameReport(k - 1 >= 0 ? k - 1 : undefined, k), nextSameReport: sameReport(k, k + 1 < parsed.length ? k + 1 : undefined) }} />;
           }
           return (
             <Fragment key={i}>
-              <tr valign="top" className={cls}>
+              <tr className={cls} style={{ verticalAlign: "top" }}>
                 <td style={{ width: 31, padding: 0 }} />
                 {pl.ts !== null && <td style={{ whiteSpace: "nowrap", width: "1%" }}>{dateBold ? <b>{pl.ts}</b> : pl.ts}</td>}
                 {pl.ts !== null && <td style={{ width: 2 }} />}
@@ -355,6 +658,23 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
     );
   }
 
+  /** "Load More" (legacy singleLogLoadMore): shown when the file has more lines than are loaded. */
+  function loadMoreLink(path: string) {
+    const r = logs[path];
+    if (!r?.log || r.lineCount === undefined) return null;
+    const loaded = r.log.split("\n").length;
+    const asked = extraLines[path] ?? Math.max(1, asNum(raw.sliceSize, 500));
+    if (loaded < asked || r.lineCount <= loaded) return null;   // the whole file (or every grep match) is already loaded
+    return <div style={{ padding: "4px 36px" }}><a className="linkSmall" onClick={() => loadMore(path)}>Load More</a> <span style={{ opacity: 0.7 }}>({loaded} of {r.lineCount} lines)</span></div>;
+  }
+
+  function revealIndicator(path: string) {
+    if (reveal[path] === undefined) return null;
+    const total = (logs[path]?.log ?? "").split("\n").length;
+    const txt = String(raw.logLoadPollDisplayType) === "linecount" ? `${reveal[path]} / ${total}` : `${Math.round((reveal[path]! / Math.max(1, total)) * 100)}%`;
+    return <div id={`loadLineCountForWindow${path}`} style={{ position: "sticky", top: 0, float: "right", zIndex: 3, padding: "2px 8px", fontSize: 12, background: "var(--raised)", borderRadius: 6 }}>{txt}</div>;
+  }
+
   function Toolbar({ path, win, height }: { path: string; win: number; height: number }) {
     if (!asBool(raw.bottomBarIndexShow, true)) return null;
     const winInner = height - 2;                       // visible height of the log window
@@ -364,22 +684,25 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
       : place === "full" ? { top: 0, height: winInner, display: "flex", flexDirection: "column", justifyContent: "space-evenly" }
       : { top: winInner / 2, transform: "translateY(-50%)" };
     const paused1 = !!singlePaused[path];
-    const a = (id: string, title: string, onClick: () => void, img: string, hide = false) => (
-      <a key={id} id={id} title={title} onClick={onClick} style={hide ? { display: "none" } : undefined}><img className="altImage" src={`/img/${img}`} alt={title} title={title} style={{ margin: 5 }} height="20px" /></a>
+    const isLog = path !== ONE_LOG;
+    const a = (id: string, title: string, onClick: (e: React.MouseEvent) => void, img: string) => (
+      <a key={id} id={id} title={title} onClick={(e) => { e.stopPropagation(); onClick(e); }}><img className="altImage" src={`/img/${img}`} alt={title} title={title} style={{ margin: 5 }} height="20px" /></a>
     );
     const scroll = (to: "top" | "bottom") => { const el = document.getElementById(`logTd${win}Width`)?.querySelector<HTMLElement>("[data-logscroll]"); el?.scrollTo({ top: to === "top" ? 0 : el.scrollHeight }); };
     return (
       <div style={{ display: "block", position: "sticky", top: 0, height: 0, width: 0, padding: 0, zIndex: 3 }}>
         <div className="backgroundForSideBarMenu addBorder" id={`titleContainer${win}`} style={{ display: "inline-block", width: 31, padding: 0, position: "absolute", overflowX: "hidden", left: 0, zIndex: 3, ...pos }}>
-          {a(`showInfoLink${win}`, "More Info", () => setInfo(path), "info.png")}
-          {paused1 ? a(`playSingleLog${win}`, "Play", () => setSinglePaused((s) => ({ ...s, [path]: false })), "Play.png") : a(`pauseSingleLog${win}`, "Pause", () => setSinglePaused((s) => ({ ...s, [path]: true })), "Pause.png")}
-          {a(`singleLogRefresh${win}`, "Refresh", () => { setSinglePaused((s) => ({ ...s, [path]: false })); void poll(true); }, "Refresh.png")}
-          {filterOn && a(`showLogWindowFilter${win}`, "Filter", () => setFilterVisible(true), "search.png")}
-          {a(`clearLogSideBar${win}`, "Clear Log", () => void act("clear", path), "eraser.png")}
-          {a(`deleteLogSideBar${win}`, "Delete Log", () => void act("delete", path), "trashCan.png")}
-          {!moduleOff(raw, "enableHistory") && a(`historySideBar${win}`, "History", () => setMenuView("history"), "history.png")}
-          {!moduleOff(raw, "enableHistory") && a(`saveSideBar${win}`, "Save a copy to history", () => void saveSnapshot(path), "saveSideBar.png")}
-          {a(`menuSideBar${win}`, "Menu", () => setMenuView("settings"), "menu.png")}
+          {isLog && a(`showInfoLink${win}`, "More Info", () => setInfo(info === path ? null : path), "info.png")}
+          {isLog && (paused1 ? a(`playSingleLog${win}`, "Play", () => setSinglePaused((s) => ({ ...s, [path]: false })), "Play.png") : a(`pauseSingleLog${win}`, "Pause", () => setSinglePaused((s) => ({ ...s, [path]: true })), "Pause.png"))}
+          {isLog && a(`singleLogRefresh${win}`, "Refresh", () => { setSinglePaused((s) => ({ ...s, [path]: false })); void poll(true, [path]); }, "Refresh.png")}
+          {isLog && filterOn && a(`showLogWindowFilter${win}`, "Filter this window", () => setWinFilter((f) => ({ ...f, [win]: f[win] === undefined ? "" : undefined })), "search.png")}
+          {winCount > 1 && a(`pinWindow${win}`, pinned[win] ? "Un-Pin Window" : "Pin Window", () => setPinned((p) => { const n = [...p]; n[win] = !n[win]; return n; }), pinned[win] ? "pinPinned.png" : "pin.png")}
+          {isLog && a(`clearLogSideBar${win}`, "Clear Log", () => void act("clear", path), "eraser.png")}
+          {isLog && a(`deleteLogSideBar${win}`, "Delete Log", () => void act("delete", path), "trashCan.png")}
+          {isLog && !moduleOff(raw, "enableHistory") && a(`historySideBar${win}`, "History", () => setMenuView("history"), "history.png")}
+          {isLog && !moduleOff(raw, "enableHistory") && a(`saveSideBar${win}`, "Save a copy to history", () => void saveSnapshot(path), "saveSideBar.png")}
+          {a(`selectLogSideBar${win}`, "Select Log", (e) => { setCtxMenu(null); setSelectedWin(win); setLogPopup((p) => (p?.win === win ? null : { win, x: e.clientX + 20, y: e.clientY })); }, "menu.png")}
+          {a(`closeLogSideBar${win}`, "Close Log", () => closeWindow(win), "close.png")}
           {a(`upSideBar${win}`, "Scroll To Top", () => scroll("top"), "downArrowSideBar.png")}
           {a(`downSideBar${win}`, "Scroll To Bottom", () => scroll("bottom"), "downArrowSideBar.png")}
         </div>
@@ -387,13 +710,6 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
     );
   }
 
-  const [rows, cols] = layout.split("x").map((n) => parseInt(n, 10) || 1) as [number, number];
-  const winCount = multiOn ? rows * cols : 1;
-  const winPath = (i: number) => (winCount === 1 ? active : windows[i] ?? files[i]?.path ?? "");
-  const hdrH = headerRef.current?.offsetHeight ?? 50;
-  const menuStyle: React.CSSProperties = menuLoc === "bottom" ? { position: "fixed", display: "block", left: 0, right: 0, bottom: 0, top: "auto", borderTop: "1px solid var(--line)", borderBottom: 0 }
-    : menuLoc === "left" || menuLoc === "right" ? { position: "fixed", display: "block", top: hdrH, bottom: 0, [menuLoc]: 0, width: 180, overflowY: "auto", maxHeight: "none", borderBottom: 0 }
-    : { position: "absolute", display: "block", top: hdrH };
   const winH = dims.h / (multiOn ? rows : 1);
 
   function oneLogView() {
@@ -409,7 +725,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
         <div className={`settingsDiv ${u.fresh && (hl === "body" || hl === "all") ? "newLine" : ""}`} style={{ maxHeight: maxH, overflow: "auto" }}>
           <table className="oneLogTable" width="100%" style={{ borderSpacing: 0 }}><tbody>{u.lines.map((l, i) => {
             const pl = parseLine(l, dateTpl, dateOn);
-            return <tr key={i} valign="top"><td style={{ width: 31 }} />{pl.ts !== null && <td style={{ whiteSpace: "nowrap", width: "1%" }}>{dateBold ? <b>{pl.ts}</b> : pl.ts}</td>}<td style={{ whiteSpace: "pre-wrap" }}>{pl.text}</td></tr>;
+            return <tr key={i} style={{ verticalAlign: "top" }}><td style={{ width: 31 }} />{pl.ts !== null && <td style={{ whiteSpace: "nowrap", width: "1%" }}>{dateBold ? <b>{pl.ts}</b> : pl.ts}</td>}<td style={{ whiteSpace: "pre-wrap" }}>{fmt ? <Message text={pl.text} opts={fmt} /> : pl.text}</td></tr>;
           })}</tbody></table>
         </div>
       </Fragment>
@@ -452,7 +768,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
     return v as React.CSSProperties;
   };
   const groups = [...new Set(files.map((f) => f.group).filter(Boolean))];
-  const shownFiles = files.filter((f) => {
+  const shownFiles = visibleFiles.filter((f) => {
     if (asBool(raw.hideEmptyLog) && !(logs[f.path]?.log ?? "").trim() && active !== f.path) return false;
     if (groupSel && f.group !== groupSel) return false;
     if (filterOn && searchType === "title" && filter) {
@@ -463,27 +779,61 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
     return true;
   });
   const lastLine = (p: string) => (logs[p]?.log ?? "").trim().split("\n").pop() ?? "";
-  const hdr = (id: string, title: string, img: string, onClick: () => void, hide = false) => (
-    <div key={id} id={`${id}Div`} onClick={onClick} className="menuImageDiv" style={hide ? { display: "none" } : undefined}>
+  const hdr = (id: string, title: string, img: string, onClick: () => void, hide = false, onCtx?: (e: React.MouseEvent) => void) => (
+    <div key={id} id={`${id}Div`} onClick={onClick} onContextMenu={onCtx} className="menuImageDiv" style={hide ? { display: "none" } : undefined}>
       <img className="menuImage" id={id} src={`/img/${img}`} height="30px" alt={title} title={title} />
     </div>
   );
   const truncMode = String(raw.truncateLog ?? "true");
+  const diffCountOn = asBool(raw.notificationCountVisible, true);
+  const diffL = String(raw.logDiffCountLeftMod ?? "("), diffR = String(raw.logDiffCountRightMod ?? ")");
+  const noticeAt = asNum(raw.pollForceTrueNotice, 120), warnAt = asNum(raw.pollForceTrueWarning, 240);
 
   return (
     <>
       <style>{settingsCss(raw)}</style>
-      {toast && <div id="inlineNotification" role="status" style={{ position: "fixed", zIndex: 50, padding: "8px 14px", borderRadius: 8, boxShadow: "0 6px 24px rgba(0,0,0,.4)", ...toastPos(String(raw.notificationInlineLocation ?? "center")) }}>{toast}</div>}
+      {toastNow && (
+        <div id="inlineNotifications" className="inlineNotificationsClass" role="status" onMouseEnter={() => setToastHover(true)} onMouseLeave={() => setToastHover(false)}
+          style={{ display: "block", position: "fixed", zIndex: 50, width: "auto", minWidth: 280, margin: 0, padding: "8px 14px", boxShadow: "0 6px 24px rgba(0,0,0,.4)", ...toastPos(String(raw.notificationInlineLocation ?? "center")) }}>
+          <table style={{ width: "100%" }}><tbody><tr>
+            <td style={{ width: 70, opacity: 0.8 }}>{new Date(toastNow.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</td>
+            <td>{toastNow.name}</td>
+            <td style={{ textAlign: "right" }}><span className="closeInlineNotification" title="Close" onClick={() => { setToastHover(false); setToasts((q) => q.slice(1)); }}>X</span></td>
+          </tr></tbody></table>
+          {toastNow.path && (!asBool(raw.notificationInlineButtonHover, true) || toastHover) && (
+            <div className="notificationContainerInlineButtons"><span className="linkSmall" onClick={() => { select(toastNow.path!); setToastHover(false); setToasts((q) => q.slice(1)); }}>View</span></div>
+          )}
+        </div>
+      )}
+      {flash && <div role="status" className="inlineNotificationsClass" style={{ position: "fixed", zIndex: 51, top: "40%", left: "50%", transform: "translateX(-50%)", padding: "10px 16px" }}>{flash}</div>}
+      {ctxMenu && (
+        <nav className="context-menu context-menu--active" style={{ position: "fixed", left: ctxMenu.x, top: ctxMenu.y, minWidth: 180 }} onClick={(e) => e.stopPropagation()}>
+          <ul className="context-menu__items">
+            {ctxMenu.items.map((it) => <li key={it.label} className="context-menu__item" onClick={() => { setCtxMenu(null); it.run(); }}><a className="context-menu__link"> {it.label} </a></li>)}
+          </ul>
+        </nav>
+      )}
+      {logPopup && (
+        <div id="popupSelectContainer" className="dropdownHolder" style={{ display: "block", position: "fixed", left: Math.min(logPopup.x, window.innerWidth - 260), top: Math.max(10, Math.min(logPopup.y - 100, window.innerHeight - 330)), width: 250, maxHeight: 320, overflow: "auto", padding: 5 }} onClick={(e) => e.stopPropagation()}>
+          <div className="settingsHeader" style={{ margin: 0 }}>Select Log</div>
+          {oneLogOn && winCount === 1 && <div className="context-menu__item" onClick={() => { select(ONE_LOG); setLogPopup(null); }}>oneLog</div>}
+          {visibleFiles.map((f) => (
+            <div key={f.path} className={`context-menu__item ${winPaths[logPopup.win] === f.path ? "selected" : ""}`} title={f.path} onClick={() => { putInWindow(logPopup.win, f.path); if (winCount === 1) setActive(f.path); setLogPopup(null); }}>
+              {winPaths.indexOf(f.path) >= 0 && winCount > 1 ? `${winPaths.indexOf(f.path) + 1}. ` : ""}{label(f, raw)}
+            </div>
+          ))}
+        </div>
+      )}
       <div className="backgroundForMenus" id="header" ref={headerRef}>
         <div id="menuButtons">
           <span id="menuButtonLeft">
             {hdr("menuImage", "Menu", "menu.png", () => setMenuView(defaultMenuPage()))}
-            {hdr("notificationNotClicked", "Notifications", notes.some((n) => !n.viewed) ? "notificationFull.png" : "notification.png", () => setMenuView("notifications"), asBool(raw.hideNotificationIcon))}
+            {hdr("notificationNotClicked", "Notifications", notes.some((n) => !n.viewed) ? "notificationFull.png" : "notification.png", () => setMenuView("notifications"), asBool(raw.hideNotificationIcon), (e) => openMenu(e, notificationMenu))}
             {hdr("gearImage", "Settings", "Gear.png", () => setSideOpen((s) => !s))}
-            {paused ? hdr("playImage", "Play", "Play.png", () => setPaused(false)) : hdr("pauseImage", "Pause", "Pause.png", () => setPaused(true))}
+            {paused ? hdr("playImage", "Play", "Play.png", () => setPaused(false), false, (e) => openMenu(e, pauseMenu)) : hdr("pauseImage", "Pause", "Pause.png", () => setPaused(true), false, (e) => openMenu(e, pauseMenu))}
             {refreshing ? hdr("refreshingImage", "Refreshing", "loading.gif", () => undefined) : hdr("refreshImage", "Refresh", "Refresh.png", () => void refresh())}
-            {hdr("deleteImage", truncMode === "true" ? "Clear All" : "Clear", truncMode === "true" ? "eraserMulti.png" : "eraser.png", () => void clearAll(), truncMode === "hide")}
-            {notes.length > 0 && !asBool(raw.hideClearAllNotifications) && hdr("notificationClearImage", "Clear Notifications", "notificationClear.png", () => { setNotes([]); setUnread({}); })}
+            {hdr("deleteImage", truncMode === "true" ? "Clear All" : "Clear", truncMode === "true" ? "eraserMulti.png" : "eraser.png", () => void clearAll(), truncMode === "hide", (e) => openMenu(e, clearMenu))}
+            {notes.length > 0 && !asBool(raw.hideClearAllNotifications) && hdr("notificationClearImage", "Clear Notifications", "notificationClear.png", () => { setNotes([]); setUnread({}); }, false, (e) => openMenu(e, notificationMenu))}
           </span>
           <span id="menuButtonMiddle" />
           <div id="menuButtonRight" style={{ float: "right" }}>
@@ -495,27 +845,39 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
             {filterOn && asBool(raw.filterSearchInHeader, true) && (filterVisible ? (
               <span className="indexHeaderFilterGroup">
                 <span onClick={() => { setFilterVisible(false); if (asBool(raw.clearFilterValueOnClose, true)) setFilter(""); }} style={{ cursor: "pointer" }}><img className="menuImage" src="/img/close.png" height="30px" alt="Close" /></span>
-                <input autoComplete="off" id="searchFieldInput" type="search" name="search" placeholder={`Filter ${searchType}`} value={filter} autoFocus onChange={(e) => setFilter(e.target.value)} />
+                <input autoComplete="off" id="searchFieldInput" type="search" name="search" placeholder={`Filter ${searchType}`} value={filter} autoFocus onChange={(e) => setFilter(e.target.value)} onContextMenu={(e) => openMenu(e, searchMenu)} />
               </span>
             ) : (
               <span style={{ cursor: "pointer", paddingRight: 5 }} onClick={() => setFilterVisible(true)}><img className="menuImage" id="showFilterTopBarImage" src="/img/search.png" height="30px" alt="Search" title="Search" /></span>
             ))}
           </div>
         </div>
+        {failCount > noticeAt && (
+          <div className="noticeBar">
+            {failCount > warnAt
+              ? <span id="connectionWarning">Warning - {failCount} poll requests have failed. Please check server connectivity or refresh page.</span>
+              : <span id="connectionNotice">Notice - {failCount} poll requests have failed. Please check server connectivity or refresh page.</span>}
+          </div>
+        )}
       </div>
 
-      <div className="backgroundForMenus" id="menu" ref={menuRef} style={menuStyle}>
+      <div className="backgroundForMenus" id="menu" ref={menuRef} style={menuStyle()}>
         {oneLogOn && (
-          <a title="oneLog" id="oneLog" className={`oneLogButton buttonColor1 IgnoreAllGroupLogicGroup allGroup index ${active === ONE_LOG ? "active" : ""}`} onClick={() => select(ONE_LOG)} style={{ display: "inline-block" }}>
+          <a title="oneLog" id="oneLog" className={`oneLogButton buttonColor1 IgnoreAllGroupLogicGroup allGroup index ${winCount === 1 && active === ONE_LOG ? "active" : ""}`} onClick={() => select(ONE_LOG)} style={{ display: "inline-block" }}>
             <span className="currentWindowNum" /> oneLog <span className="menuCounter" />
           </a>
         )}
-        {shownFiles.map((f) => (
-          <a key={f.path} title={String(raw.logTitle) === "filePath" ? f.path : lastLine(f.path) || f.path} id={f.path.replace(/\W/g, "")} className={`buttonColor${(groupIndex(f) % 5) + 2} allGroup index Group ${active === f.path ? "active" : ""} ${unread[f.path] ? "updated" : ""}`} style={tabVars(f)} onClick={() => select(f.path)}>
-            {multiOn && winCount > 1 && windows.indexOf(f.path) >= 0 ? <span className="currentWindowNum">{windows.indexOf(f.path) + 1}. </span> : <span className="currentWindowNum" style={{ display: "none" }} />}
-            {label(f, raw)} <span className="menuCounter">{unread[f.path] || ""}</span>
-          </a>
-        ))}
+        {shownFiles.map((f) => {
+          const shownAt = winCount > 1 ? winPaths.indexOf(f.path) : -1;
+          const isActive = winCount > 1 ? shownAt >= 0 : active === f.path;
+          return (
+            <a key={f.path} title={String(raw.logTitle) === "filePath" ? f.path : lastLine(f.path) || f.path} id={f.path.replace(/\W/g, "")} className={`buttonColor${(groupIndex(f) % 5) + 2} allGroup index Group ${isActive ? "active" : ""} ${(unread[f.path] ?? 0) > 0 || newLogs.includes(f.path) ? "updated" : ""}`}
+              style={tabVars(f)} onClick={() => select(f.path)} onContextMenu={(e) => openMenu(e, logMenu(f))}>
+              {shownAt >= 0 ? <span className="currentWindowNum">{shownAt + 1}. </span> : <span className="currentWindowNum" style={{ display: "none" }} />}
+              {label(f, raw)} <span className="menuCounter">{diffCountOn && unread[f.path] ? `${diffL}${unread[f.path]}${diffR}` : ""}</span>
+            </a>
+          );
+        })}
       </div>
 
       <div id="main" className="addBorder" style={{ height: dims.h, ...(menuLoc === "bottom" ? { bottom: dims.menuH } : {}), ...(menuLoc === "left" ? { left: 180, width: "calc(100% - 180px)" } : menuLoc === "right" ? { width: "calc(100% - 180px)" } : {}) }}>
@@ -523,21 +885,35 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
           <div id="settingsSideBar" className="fullScreenMenuLeftSidebar" style={{ display: "block", position: "absolute", left: 0, top: 0, bottom: 0, width: 260, overflow: "auto", padding: 10, zIndex: 4 }}>
             <h2>Local Session Settings:</h2>
             {multiOn && <><h3 className="addBorderBottom">Window Layout</h3>
-              <div className="selectDiv"><select value={layout} onChange={(e) => setLayout(e.target.value)}>
-                {[1, 2, 3].flatMap((r) => [1, 2, 3].map((c) => <option key={`${r}x${c}`} value={`${r}x${c}`}>{`${r}x${c}`}</option>))}
-              </select></div></>}
+              <div className="selectDiv"><select id="windowConfig" value={layout} onChange={(e) => changeLayout(e.target.value)}>
+                {LAYOUTS.map((l) => <option key={l} value={l}>{l}</option>)}
+              </select></div>
+              <div style={{ marginTop: 10 }}>Layout Version<br />
+                {(["A", "B", "C"] as const).map((l) => <span key={l} className={`linkSmall ${letter === l ? "selected" : ""}`} onClick={() => switchLetter(l)}>{l}</span>)}
+              </div>
+              <div style={{ marginTop: 10 }}><span className="linkSmall" onClick={() => switchLetter(letter)}>Reset Selection</span></div>
+              <div style={{ marginTop: 10 }}>Save Current Layout To<br />
+                {(["A", "B", "C"] as const).map((l) => <span key={l} className="linkSmall" onClick={() => void saveLayoutTo(l)}>{l}</span>)}
+              </div></>}
             {filterOn && <><h3 className="addBorderBottom">Filters</h3>
-              <input autoComplete="off" type="search" placeholder="Filter content" value={filter} onChange={(e) => setFilter(e.target.value)} />
+              <input autoComplete="off" type="search" placeholder="Filter content" value={filter} onChange={(e) => setFilter(e.target.value)} onContextMenu={(e) => openMenu(e, searchMenu)} />
               <ul>
-                <li><span className="settingsBuffer"> Search: </span><div className="selectDiv"><select value={searchType} onChange={(e) => setSearchType(e.target.value)}><option value="title">Title</option><option value="content">Content</option></select></div></li>
+                <li><span className="settingsBuffer"> Search: </span><div className="selectDiv"><select id="searchType" value={searchType} onChange={(e) => setSearchType(e.target.value)}><option value="title">Title</option><option value="content">Content</option></select></div></li>
                 <li><span className="settingsBuffer"> Case Insensitive Search: </span><div className="selectDiv"><select value={String(ci)} onChange={(e) => setCi(e.target.value === "true")}><option value="true">True</option><option value="false">False</option></select></div></li>
                 <li><span className="settingsBuffer"> Invert Search: </span><div className="selectDiv"><select value={String(invert)} onChange={(e) => setInvert(e.target.value === "true")}><option value="true">True</option><option value="false">False</option></select></div></li>
               </ul></>}
+            {hiddenLogs.length > 0 && <><h3 className="addBorderBottom">Hidden Logs</h3>
+              <span className="linkSmall" onClick={() => setHiddenLogs([])}>Show {hiddenLogs.length} hidden log{hiddenLogs.length === 1 ? "" : "s"}</span></>}
           </div>
         )}
         {error && <div className="errorMessageLog" style={{ margin: 5 }}>{error}</div>}
-        {active === ONE_LOG && oneLogOn ? (
-          <div style={{ padding: 10 }}>{oneLogView()}</div>
+        {winCount === 1 && active === ONE_LOG && oneLogOn ? (
+          <div id="logTd0Width" style={{ marginLeft: sideOpen ? 260 : 0 }}>
+            <div data-logscroll style={{ height: winH - 2, overflow: "auto", position: "relative" }}>
+              <Toolbar path={ONE_LOG} win={0} height={winH} />
+              <div style={{ padding: 10 }}>{oneLogView()}</div>
+            </div>
+          </div>
         ) : files.length === 0 && !error ? (
           <div className="errorMessageLog errorMessageGreenBG" style={{ marginTop: "2%" }}> There are currently no logs to display. Add a file or folder from the main menu → Watchlist. </div>
         ) : (
@@ -547,18 +923,28 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
                 <tr key={r}>
                   {Array.from({ length: multiOn ? cols : 1 }, (_, c) => {
                     const i = r * (multiOn ? cols : 1) + c;
-                    const path = winPath(i);
+                    const path = winPaths[i] ?? "";
                     return (
-                      <td key={i} id={`logTd${i}Width`} className="logTdWidth addBorder" onClick={() => setSelectedWin(i)} style={{ padding: 0, verticalAlign: "top", width: `${100 / (multiOn ? cols : 1)}%` }}>
+                      <td key={i} id={`logTd${i}Width`} className={`logTdWidth addBorder ${winCount > 1 && selectedWin === i ? "currentWindowNumSelected" : ""}`} onClick={() => setSelectedWin(i)} style={{ padding: 0, verticalAlign: "top", width: `${100 / (multiOn ? cols : 1)}%` }}>
                         <div data-logscroll style={{ height: winH - 2, overflow: "auto", position: "relative" }}>
-                          {path && <Toolbar path={path} win={i} height={winH} />}
+                          <Toolbar path={path} win={i} height={winH} />
+                          {path && revealIndicator(path)}
+                          {winFilter[i] !== undefined && (
+                            <div style={{ position: "sticky", top: 0, zIndex: 2, padding: "4px 4px 4px 36px", background: "var(--raised)" }}>
+                              <input autoComplete="off" type="search" id={`searchFieldInput-${i}`} placeholder="Filter this window" value={winFilter[i]} autoFocus onClick={(e) => e.stopPropagation()} onChange={(e) => setWinFilter((f) => ({ ...f, [i]: e.target.value }))} />
+                              <a className="linkSmall" onClick={(e) => { e.stopPropagation(); setWinFilter((f) => ({ ...f, [i]: undefined })); }}>Close</a>
+                            </div>
+                          )}
                           {info === path && path && (
                             <div className="settingsDiv" style={{ margin: "5px 5px 5px 36px", padding: 8 }}>
                               <b>{path}</b><br />{logs[path]?.lineCount ?? "---"} lines · {logs[path]?.sig?.size ?? "?"} bytes · modified {logs[path]?.sig ? new Date(logs[path]!.sig!.mtimeMs).toLocaleString() : "?"}
                               {" "}<a className="linkSmall" onClick={() => setInfo(null)}>Close</a>
                             </div>
                           )}
-                          <div className="log">{path ? renderLines(path) : null}{path ? fileRefs(path) : null}</div>
+                          {path && !dirInvert && loadMoreLink(path)}
+                          {!path && winCount > 1 && <div style={{ padding: "10px 40px", opacity: 0.7 }}>No log selected. Click a log tab, or use Select Log.</div>}
+                          <div className="log">{path ? renderLines(path, i) : null}{path ? fileRefs(path) : null}</div>
+                          {path && dirInvert && loadMoreLink(path)}
                         </div>
                       </td>
                     );
@@ -596,7 +982,20 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
         onViewNotification={(n) => select(n.path)}
         onRemoveNotification={(id) => setNotes((x) => x.filter((n) => n.id !== id))}
         onClearNotifications={() => { setNotes([]); setUnread({}); }}
+        onItemContextMenu={rightClickOn ? (v, e) => openMenu(e, [{ label: "Open in new window", run: () => window.open(`/?menu=${v}`, "_blank") }]) : undefined}
       />
     </>
   );
+
+  /** Page the full-screen menu opens on: the fullScreenMenuDefaultPage setting, or no page when it is "none". */
+  function defaultMenuPage(): MenuView {
+    const page = String(raw.fullScreenMenuDefaultPage ?? "none");
+    return (MENU_PAGES.includes(page) && !(page === "history" && moduleOff(raw, "enableHistory")) ? page : "none") as MenuView;
+  }
+  function menuStyle(): React.CSSProperties {
+    const hdrH = headerRef.current?.offsetHeight ?? 50;
+    return menuLoc === "bottom" ? { position: "fixed", display: "block", left: 0, right: 0, bottom: 0, top: "auto", borderTop: "1px solid var(--line)", borderBottom: 0 }
+      : menuLoc === "left" || menuLoc === "right" ? { position: "fixed", display: "block", top: hdrH, bottom: 0, [menuLoc]: 0, width: 180, overflowY: "auto", maxHeight: "none", borderBottom: 0 }
+      : { position: "absolute", display: "block", top: hdrH };
+  }
 }

@@ -1,8 +1,8 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { fontStack } from "@/lib/settingsStyle";
-import { asBool, asList, asNum, folderThemes, type FolderTheme, type TabColor, optionsOf, toList, type RawSettings, type RowDef, type SectionDef, type VarDef } from "@/lib/legacy-settings";
+import { asBool, asList, asNum, folderThemes, LAYOUTS, layoutPresets, windowCount, type FolderTheme, type LayoutLetter, type LayoutPresets, type TabColor, optionsOf, toList, type RawSettings, type RowDef, type SectionDef, type VarDef } from "@/lib/legacy-settings";
 
 interface Props {
   section: SectionDef;
@@ -13,7 +13,7 @@ interface Props {
 const MODULE_KEYS = ["advancedLogFormatEnabled", "backupNumConfigEnabled", "filterEnabled", "enableHistory", "enableMultiLog", "oneLogEnable", "rightClickMenuEnable", "themesEnabled"];
 
 /** Settings that only applied to the PHP server; they have no effect in Log-Hog-Next so they are not shown. */
-const HIDDEN = /^(shellOrPhp|sendCrashInfoPHP|showErrorPhpFileOpen|logTrimMacBSD|successVerifyNum|ipWhitelist|layoutVersion|logFormatPhp.*)$/;
+const HIDDEN = /^(shellOrPhp|sendCrashInfoPHP|showErrorPhpFileOpen|logTrimMacBSD|successVerifyNum|ipWhitelist|layoutVersion)$/;
 
 function Field({ v, value, set }: { v: VarDef; value: unknown; set: (val: unknown) => void }) {
   const text = value === undefined || value === null ? "" : String(value);
@@ -163,6 +163,7 @@ export function SettingsSection({ section, values, onSaved }: Props) {
         </div>
       </div>
       <div className="settingsDiv">
+        {section.menu.id === "settingsMainLogLayout" && <LayoutEditor value={current("logLoadLayout")} layout={String(current("windowConfig") ?? "1x1")} set={set("logLoadLayout")} />}
         <ul style={{ listStyle: "none", padding: 10, margin: 0 }}>{toList(section.vars).map((r, i) => renderRow(r, i))}</ul>
         {backups && (
           <div style={{ padding: 10 }}>
@@ -316,5 +317,55 @@ function LogPicker({ value, onChange }: { value: string; onChange: (v: string) =
         </div>
       )}
     </>
+  );
+}
+
+
+/**
+ * "Multi-Log Layout": which log each window opens with, per layout, in up to three versions (A, B, C).
+ * Version A is used on load; B and C are switched to from the session sidebar.
+ */
+function LayoutEditor({ value, layout, set }: { value: unknown; layout: string; set: (v: unknown) => void }) {
+  const presets = layoutPresets({ logLoadLayout: value });
+  const [shown, setShown] = useState(LAYOUTS.includes(layout) ? layout : "1x1");
+  const [logs, setLogs] = useState<{ path: string; name: string }[]>([]);
+  useEffect(() => {
+    void fetch("/api/poll", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sigs: {}, listOnly: true }) })
+      .then((r) => (r.ok ? r.json() : { files: [] }))
+      .then((d: { files: { path: string; name: string }[] }) => setLogs(d.files))
+      .catch(() => setLogs([]));
+  }, []);
+  const write = (win: number, letter: LayoutLetter, path: string) => {
+    const next: LayoutPresets = JSON.parse(JSON.stringify(presets)) as LayoutPresets;
+    const rows = next[shown] ?? [];
+    for (let i = 0; i < windowCount(shown); i++) rows[i] ??= { A: "", B: "", C: "" };
+    rows[win]![letter] = path;
+    next[shown] = rows;
+    set(next);
+  };
+  const name = (p: string) => logs.find((l) => l.path === p)?.name || p.split(/[\/]/).pop() || p;
+  return (
+    <div style={{ padding: 10 }}>
+      <span className="settingsBuffer"> Layout: </span>
+      <div className="selectDiv"><select value={shown} onChange={(e) => setShown(e.target.value)}>{LAYOUTS.map((l) => <option key={l} value={l}>{l}</option>)}</select></div>
+      <table style={{ marginTop: 8 }}><tbody>
+        <tr><th>Window</th>{(["A", "B", "C"] as const).map((l) => <th key={l}>{l}</th>)}</tr>
+        {Array.from({ length: windowCount(shown) }, (_, w) => (
+          <tr key={w}>
+            <td>{w + 1}</td>
+            {(["A", "B", "C"] as const).map((letter) => {
+              const cur = presets[shown]?.[w]?.[letter] ?? "";
+              return (
+                <td key={letter}><div className="selectDiv"><select aria-label={`Window ${w + 1} version ${letter}`} value={cur} onChange={(e) => write(w, letter, e.target.value)} style={{ maxWidth: 220 }}>
+                  <option value="">No Log Selected</option>
+                  {logs.map((l) => <option key={l.path} value={l.path}>{l.name || name(l.path)}</option>)}
+                  {cur && !logs.some((l) => l.path === cur) && <option value={cur}>{name(cur)} (not watched)</option>}
+                </select></div></td>
+              );
+            })}
+          </tr>
+        ))}
+      </tbody></table>
+    </div>
   );
 }

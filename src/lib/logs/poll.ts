@@ -90,8 +90,10 @@ export async function resolveWatchFiles(entries: Watch[], now = Date.now()): Pro
   return [...byPath.values()];
 }
 
-export async function pollFile(file: WatchFile, settings: Settings, prev?: FileSignature, force = false): Promise<PollResult> {
+/** `lines` overrides the number of lines returned (legacy "Load More" raises it per log). */
+export async function pollFile(file: WatchFile, settings: Settings, prev?: FileSignature, force = false, lines?: number): Promise<PollResult> {
   const { path, eff } = file;
+  const slice = lines && lines > 0 ? lines : settings.sliceSize;
   try {
     const real = await safePath(path);
     const s = await stat(real);
@@ -106,8 +108,8 @@ export async function pollFile(file: WatchFile, settings: Settings, prev?: FileS
     if (!force && !signatureChanged(prev, sig)) return { path, unchanged: true, sig };
 
     const log = eff.grepFilter
-      ? await tailWithGrep(real, settings.sliceSize, eff.grepFilter)
-      : await tail(real, settings.sliceSize);
+      ? await tailWithGrep(real, slice, eff.grepFilter)
+      : await tail(real, slice);
     let fileData: FileContext[] | undefined;
     if (settings.logFormatFileEnable && moduleEnabled(settings, "advancedLogFormatEnabled")) {
       const opts = {

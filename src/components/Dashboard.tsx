@@ -21,9 +21,9 @@ const ONE_LOG = "oneLog";
 const MENU_PAGES = ["about", "history", "notifications", "settings", "watchlist"];
 const SAVED_WINDOWS_KEY = "logHogNext.windows";   // legacy cookie "logDisplayArray" / "windowConfig"
 const toastPos = (l: string): React.CSSProperties => ({
-  center: { top: "45%", left: "50%", transform: "translateX(-50%)" }, topLeft: { top: 70, left: 16 }, topRight: { top: 70, right: 16 },
+  center: { top: 8, left: "50%", transform: "translateX(-50%)" }, topLeft: { top: 70, left: 16 }, topRight: { top: 70, right: 16 },
   bottomLeft: { bottom: 16, left: 16 }, bottomRight: { bottom: 16, right: 16 },
-} as Record<string, React.CSSProperties>)[l] ?? { top: "45%", left: "50%" };
+} as Record<string, React.CSSProperties>)[l] ?? { top: 8, left: "50%", transform: "translateX(-50%)" };
 const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 const label = (f?: FileMeta, raw?: RawSettings) => {
   if (!f) return "";
@@ -805,7 +805,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
           )}
         </div>
       )}
-      {flash && <div role="status" className="inlineNotificationsClass" style={{ position: "fixed", zIndex: 51, top: "40%", left: "50%", transform: "translateX(-50%)", padding: "10px 16px" }}>{flash}</div>}
+      {flash && <div role="status" className="inlineNotificationsClass" style={{ position: "fixed", zIndex: 51, top: 8, left: "50%", transform: "translateX(-50%)", padding: "10px 16px" }}>{flash}</div>}
       {ctxMenu && (
         <nav className="context-menu context-menu--active" style={{ position: "fixed", left: ctxMenu.x, top: ctxMenu.y, minWidth: 180 }} onClick={(e) => e.stopPropagation()}>
           <ul className="context-menu__items">
@@ -909,7 +909,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
         {error && <div className="errorMessageLog" style={{ margin: 5 }}>{error}</div>}
         {winCount === 1 && active === ONE_LOG && oneLogOn ? (
           <div id="logTd0Width" style={{ marginLeft: sideOpen ? 260 : 0 }}>
-            <div data-logscroll style={{ height: winH - 2, overflow: "auto", position: "relative" }}>
+            <div data-logscroll style={{ height: winH - 2, overflow: "auto", position: "relative", overflowWrap: "anywhere" }}>
               <Toolbar path={ONE_LOG} win={0} height={winH} />
               <div style={{ padding: 10 }}>{oneLogView()}</div>
             </div>
@@ -917,7 +917,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
         ) : files.length === 0 && !error ? (
           <div className="errorMessageLog errorMessageGreenBG" style={{ marginTop: "2%" }}> There are currently no logs to display. Add a file or folder from the main menu → Watchlist. </div>
         ) : (
-          <table id="log" cellSpacing={0} cellPadding={0} style={{ display: "table", width: sideOpen ? "calc(100% - 260px)" : "100%", marginLeft: sideOpen ? 260 : 0 }}>
+          <table id="log" cellSpacing={0} cellPadding={0} style={{ display: "table", tableLayout: "fixed", width: sideOpen ? "calc(100% - 260px)" : "100%", marginLeft: sideOpen ? 260 : 0 }}>
             <tbody>
               {Array.from({ length: multiOn ? rows : 1 }, (_, r) => (
                 <tr key={r}>
@@ -925,8 +925,8 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
                     const i = r * (multiOn ? cols : 1) + c;
                     const path = winPaths[i] ?? "";
                     return (
-                      <td key={i} id={`logTd${i}Width`} className={`logTdWidth addBorder ${winCount > 1 && selectedWin === i ? "currentWindowNumSelected" : ""}`} onClick={() => setSelectedWin(i)} style={{ padding: 0, verticalAlign: "top", width: `${100 / (multiOn ? cols : 1)}%` }}>
-                        <div data-logscroll style={{ height: winH - 2, overflow: "auto", position: "relative" }}>
+                      <td key={i} id={`logTd${i}Width`} className="logTdWidth addBorder" onClick={() => setSelectedWin(i)} style={{ padding: 0, verticalAlign: "top", textAlign: "left", width: `${100 / (multiOn ? cols : 1)}%`, ...(winCount > 1 && selectedWin === i ? { outline: "1px solid var(--accent, #4fb3a0)", outlineOffset: -1 } : {}) }}>
+                        <div data-logscroll style={{ height: winH - 2, overflow: "auto", position: "relative", overflowWrap: "anywhere" }}>
                           <Toolbar path={path} win={i} height={winH} />
                           {path && revealIndicator(path)}
                           {winFilter[i] !== undefined && (

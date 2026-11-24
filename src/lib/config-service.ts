@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, ne } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { normalizeLegacySettings } from "./legacy";
 import { asNum, rawDefaults, SETTING_KEYS, type RawSettings } from "./legacy-settings";
@@ -43,7 +43,7 @@ export async function saveRawSettings(patch: RawSettings, profile = DEFAULT_PROF
 export async function resetSettings(profile = DEFAULT_PROFILE): Promise<RawSettings> {
   await ensureProfile(profile);
   await snapshot(profile);
-  await db.delete(schema.settings).where(eq(schema.settings.profile, profile));
+  await db.delete(schema.settings).where(and(eq(schema.settings.profile, profile), ne(schema.settings.key, "setupProcess")));   // setup progress is not a setting
   return getRawSettings(profile);
 }
 
@@ -61,7 +61,7 @@ export async function restoreBackup(id: number, profile = DEFAULT_PROFILE): Prom
     .from(schema.configBackups)
     .where(and(eq(schema.configBackups.id, id), eq(schema.configBackups.profile, profile)));
   if (!row) return null;
-  await db.delete(schema.settings).where(eq(schema.settings.profile, profile));
+  await db.delete(schema.settings).where(and(eq(schema.settings.profile, profile), ne(schema.settings.key, "setupProcess")));   // setup progress is not a setting
   return saveRawSettings(row.snapshot as RawSettings, profile);
 }
 

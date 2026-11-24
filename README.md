@@ -64,7 +64,8 @@ Fixed by design: shell injection via file names (no `shell_exec`; all reads are 
 - Auto-trim by lines or size; clear/delete with history and archive (stored in PostgreSQL, with diff against the current file)
 - Source context for file references in log lines (`in /app/x.php:12`); set `LOGHOG_SOURCE_ROOTS` to allow reading source outside `LOGHOG_ROOTS`
 - Config backups and restore; modules can be switched off in Settings
+- First-run setup at `/setup` for new installs (watch list, log, poll and tab colour settings, or accept the defaults); Settings → Actions → Re-do Setup runs it again
 
-Not carried over from the PHP version: custom themes (default only), setup wizard, in-app updater, Docker-Hub publishing scripts. The PHP version is in git history (`36b8e67`).
+Not carried over from the PHP version: custom themes (default only), in-app updater, Docker-Hub publishing scripts. The PHP version is in git history (`36b8e67`).
 
 Screenshots in `docs/screenshots` show the current interface (rendered with sample log data).

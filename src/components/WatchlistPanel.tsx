@@ -82,7 +82,7 @@ function Browser({ title, folders, start, sortType, onAdd, onCancel }: { title: 
   );
 }
 
-export function WatchlistPanel({ raw, onChanged, addRequest, more }: { raw: RawSettings; onChanged: () => void; addRequest: Req; more: boolean }) {
+export function WatchlistPanel({ raw, onChanged, addRequest, more, onDirtyChange }: { raw: RawSettings; onChanged: () => void; addRequest: Req; more: boolean; onDirtyChange?: (dirty: boolean) => void }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [saved, setSaved] = useState("[]");
   const [info, setInfo] = useState<Record<string, Inspect>>({});
@@ -92,6 +92,7 @@ export function WatchlistPanel({ raw, onChanged, addRequest, more }: { raw: RawS
   const seen = useRef(0);
   const strip = (r: Row[]) => JSON.stringify(r.map(({ key, ...x }) => x));
   const dirty = strip(rows) !== saved;
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
 
   const load = useCallback(async () => {
     const res = await fetch("/api/watch");

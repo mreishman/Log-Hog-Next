@@ -8,6 +8,8 @@ interface Props {
   section: SectionDef;
   values: RawSettings;
   onSaved: (next: RawSettings) => void;
+  /** Told whenever unsaved changes appear or go away (the setup steps wait for a save). */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 const MODULE_KEYS = ["advancedLogFormatEnabled", "backupNumConfigEnabled", "filterEnabled", "enableHistory", "enableMultiLog", "oneLogEnable", "rightClickMenuEnable", "themesEnabled"];
@@ -69,7 +71,7 @@ function PathPairs({ value, set, title }: { value: unknown; set: (v: string) => 
   );
 }
 
-export function SettingsSection({ section, values, onSaved }: Props) {
+export function SettingsSection({ section, values, onSaved, onDirtyChange }: Props) {
   const [draft, setDraft] = useState<RawSettings>({});
   const [msg, setMsg] = useState("");
   const [backups, setBackups] = useState<{ id: number; createdAt: string }[] | null>(null);
@@ -83,6 +85,7 @@ export function SettingsSection({ section, values, onSaved }: Props) {
     return { ...d, moduleDisabledList: [...list] };
   });
   const dirty = Object.keys(draft).length > 0;
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
 
   async function save() {
     const res = await fetch("/api/settings", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(draft) });
@@ -124,9 +127,12 @@ export function SettingsSection({ section, values, onSaved }: Props) {
     }
     if (row.type === "action" && row.var) {
       const name = row.var.name ?? "";
-      if (name.startsWith("Re-do Setup")) return null; // the setup wizard no longer exists
       const run = async () => {
-        if (name.startsWith("View restore")) {
+        if (name.startsWith("Re-do Setup")) {
+          // Back to step 1 of first-run setup (legacy href setup/step1.php); current settings and watch list are kept.
+          const res = await fetch("/api/setup", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ state: "step1" }) });
+          if (res.ok) window.location.href = "/setup"; else setMsg("Could not start setup");
+        } else if (name.startsWith("View restore")) {
           const res = await fetch("/api/settings?backups=1");
           setBackups(res.ok ? ((await res.json()) as { id: number; createdAt: string }[]) : []);
         } else if (name.startsWith("Clear Backup")) {

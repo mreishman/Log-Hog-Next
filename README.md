@@ -1,6 +1,12 @@
-# Log-Hog-Next Next
+# Log-Hog-Next
 
 Next.js (App Router) + TypeScript rewrite of the original PHP Log-Hog. Configuration lives in PostgreSQL instead of generated PHP files.
+
+![Filtering a log for errors](docs/screenshots/filter.png)
+
+| Live updates across logs | Watchlist |
+| --- | --- |
+| ![Background worker log with an update badge on its tab](docs/screenshots/live-updates.png) | ![Watchlist editor](docs/screenshots/watchlist.png) |
 
 ## Run
 
@@ -35,7 +41,7 @@ Legacy `'true'`/`'false'` strings become booleans, the `watchList` array becomes
 
 ## Theming
 
-Only the default theme is supported. Its colours are CSS variables in `src/styles/*.css` (the original stylesheets, reused verbatim); the legacy theme system (Aqua, Areo, Glossy, Ocean, Space, Steampunk, Terminal, custom themes) is intentionally not ported, and legacy theme settings are ignored on import.
+Only one theme exists. All colours, fonts and radii are CSS variables at the top of `src/styles/theme.css` (verdigris = selection and focus, amber = something changed, periwinkle = filter matches); `base.css` carries the legacy layout rules. The legacy theme system (Aqua, Areo, Glossy, Ocean, Space, Steampunk, Terminal, custom themes) is intentionally not ported, and the legacy colour settings are kept and imported but do not restyle the UI yet.
 
 ## Layout
 
@@ -61,4 +67,4 @@ Fixed by design: shell injection via file names (no `shell_exec`; all reads are 
 
 Not carried over from the PHP version: custom themes (default only), setup wizard, in-app updater, Docker-Hub publishing scripts. The PHP version is in git history (`36b8e67`).
 
-`docs/screenshots` still show the PHP interface and need refreshing.
+Screenshots in `docs/screenshots` show the current interface (rendered with sample log data).

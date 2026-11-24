@@ -2,7 +2,8 @@
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { diffLines } from "@/lib/logs/diff";
-import { asBool, asNum, moduleOff, type RawSettings } from "@/lib/legacy-settings";
+import { asBool, asNum, dateTemplate, moduleOff, warnOn, type RawSettings } from "@/lib/legacy-settings";
+import { settingsCss } from "@/lib/settingsStyle";
 import { parseLine } from "@/lib/lineFormat";
 import { FullScreenMenu, type MenuView, type Notification } from "./FullScreenMenu";
 
@@ -13,9 +14,24 @@ interface Result { path: string; log?: string; error?: string; unchanged?: boole
 interface Update { id: number; path: string; name: string; lines: string[]; at: number; fresh: boolean }
 
 const ONE_LOG = "oneLog";
-const TOOLBAR_H = 330;
 const icon = (n: string, h = 30, extra: React.CSSProperties = {}) => <img className="menuImage" src={`/img/${n}`} height={`${h}px`} alt="" style={extra} />;
-const label = (f?: FileMeta) => (f ? f.name || f.path.split("/").pop() || f.path : "");
+const toastPos = (l: string): React.CSSProperties => ({
+  center: { top: "45%", left: "50%", transform: "translateX(-50%)" }, topLeft: { top: 70, left: 16 }, topRight: { top: 70, right: 16 },
+  bottomLeft: { bottom: 16, left: 16 }, bottomRight: { bottom: 16, right: 16 },
+} as Record<string, React.CSSProperties>)[l] ?? { top: "45%", left: "50%" };
+const label = (f?: FileMeta, raw?: RawSettings) => {
+  if (!f) return "";
+  const parts = f.path.split("/").filter(Boolean);
+  const fmt = String(raw?.logNameFormat ?? "default");
+  let n = f.name || parts[parts.length - 1] || f.path;
+  if (!f.name || f.name === parts[parts.length - 1]) {
+    if (fmt === "firstFolder") n = `${parts[0] ?? ""}/${n}`;
+    else if (fmt === "lastFolder") n = `${parts[parts.length - 2] ?? ""}/${n}`;
+    else if (fmt === "fullPath") n = f.path;
+  }
+  if (raw && !asBool(raw.logNameExtension, true)) n = n.replace(/\.[^./]+$/, "");
+  return raw && asBool(raw.logNameGroup) && f.group ? `${f.group}: ${n}` : n;
+};
 const formatBytes = (n: number) => { if (n < 1024) return `${n} B`; const u = ["KB", "MB", "GB", "TB"]; let i = -1; do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1); return `${n.toFixed(2)} ${u[i]}`; };
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -48,7 +64,9 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
   const [info, setInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState<{ pct: number; info: string; count: string; lines: string[]; hidden: boolean } | null>({ pct: 0, info: "Loading Logs", count: "Loading...", lines: [], hidden: false });
-  const [dims, setDims] = useState({ top: 99, h: 700 });
+  const [dims, setDims] = useState({ top: 99, h: 700, menuH: 0 });
+  const [groupSel, setGroupSel] = useState("");
+  const menuLoc = ["top", "bottom", "left", "right"].includes(String(raw.logMenuLocation)) ? String(raw.logMenuLocation) : "top";
 
   const headerRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -57,20 +75,24 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
   const activeRef = useRef(active);
   const idRef = useRef(0);
   const singlePausedRef = useRef(singlePaused);
+  const [toast, setToast] = useState<string | null>(null);
   const rawRef = useRef(raw);
   activeRef.current = active; singlePausedRef.current = singlePaused; rawRef.current = raw;
 
   /* ---------- layout measurements (the legacy page sized #main from the header/menu) ---------- */
   useEffect(() => {
     const measure = () => {
-      const top = (menuRef.current?.getBoundingClientRect().bottom ?? 99);
-      setDims({ top, h: window.innerHeight - top });
+      const hdrH = headerRef.current?.offsetHeight ?? 50;
+      const mh = menuRef.current?.offsetHeight ?? 0;
+      if (menuLoc === "top") { const top = menuRef.current?.getBoundingClientRect().bottom ?? 99; setDims({ top, h: window.innerHeight - top, menuH: 0 }); }
+      else if (menuLoc === "bottom") setDims({ top: hdrH, h: window.innerHeight - hdrH - mh, menuH: mh });
+      else setDims({ top: hdrH, h: window.innerHeight - hdrH, menuH: 0 });
     };
     measure();
     window.addEventListener("resize", measure);
     const t = setTimeout(measure, 100);
     return () => { window.removeEventListener("resize", measure); clearTimeout(t); };
-  }, [files.length, oneLogOn]);
+  }, [files.length, oneLogOn, menuLoc, raw.maxHeightLogTabs, raw.hideEmptyLog]);
 
   /* ---------- polling ---------- */
   const poll = useCallback(async (force = false, only?: string[]): Promise<FileMeta[]> => {
@@ -106,10 +128,16 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
       logsRef.current = next;
       setLogs(next);
       setFresh(freshNow);
-      if (bumped.length) {
-        setUnread((u) => { const n = { ...u }; for (const p of bumped) n[p] = (n[p] ?? 0) + 1; return n; });
-        setNotes((n) => [...bumped.map((p) => ({ id: ++idRef.current, name: label(meta.get(p)), path: p, at: Date.now(), viewed: false })), ...n].slice(0, 50));
-        if (asBool(rawRef.current.flashTitleUpdateLog) && document.hidden) document.title = "● Log updated";
+      if (bumped.length && !(asBool(rawRef.current.oneLogVisibleDisableUpdate) && activeRef.current === ONE_LOG) && asBool(rawRef.current.notificationNewLine, true) && asBool(rawRef.current.offscreenLogNotify, true)) {
+        const rr = rawRef.current;
+        const badge = asBool(rr.notificationNewLineBadge, true), hl = asBool(rr.notificationNewLineHighlight, true), dd = asBool(rr.notificationNewLineDropdown, true);
+        if (badge || hl) setUnread((u) => { const n = { ...u }; for (const p of bumped) n[p] = (n[p] ?? 0) + 1; return n; });
+        if (dd) setNotes((n) => [...bumped.map((p) => ({ id: ++idRef.current, name: label(meta.get(p)), path: p, at: Date.now(), viewed: false })), ...n].slice(0, 50));
+        if (asBool(rr.notificationInlineShow, true)) {
+          setToast(`${bumped.map((p) => label(meta.get(p))).slice(0, 3).join(", ")} updated`);
+          setTimeout(() => setToast(null), Math.max(1, asNum(rr.notificationInlineDisplayTime, 3)) * 1000);
+        }
+        if (asBool(rr.flashTitleUpdateLog) && document.hidden) document.title = "● Log updated";
       }
       if (newUpdates.length) {
         const max = asNum(rawRef.current.oneLogMaxLength, 50);
@@ -118,6 +146,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
           const list = [...u.map((x) => ({ ...x, fresh: false }))];
           for (const nu of newUpdates.reverse()) {
             if (merge && list[0]?.path === nu.path) list[0] = { ...nu, lines: [...list[0].lines, ...nu.lines].slice(-200) };
+            else if (String(rawRef.current.oneLogNewBlockLocation) === "bottom") list.push(nu);
             else list.unshift(nu);
           }
           return list.slice(0, max);
@@ -165,16 +194,50 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
     const fg = Math.max(100, asNum(raw.pollingRate, 500) * unit("pollingRateType"));
     const bg = Math.max(100, asNum(raw.backgroundPollingRate, 5000) * unit("backgroundPollingRateType"));
     const pauseHidden = asBool(raw.pauseOnNotFocus, true);
-    let timer: ReturnType<typeof setTimeout>;
+    const forceEvery = Math.max(1, asNum(raw.pollForceTrue, 60)), refreshEvery = Math.max(1, asNum(raw.pollRefreshAll, 120));
+    const timeLog = asBool(raw.enablePollTimeLogging);
+    let timer: ReturnType<typeof setTimeout>, count = 0;
     const tick = () => {
       if (document.hidden && pauseHidden) timer = setTimeout(tick, bg);
-      else { void poll().finally(() => { timer = setTimeout(tick, document.hidden ? bg : fg); }); }
+      else {
+        count++;
+        const force = count % refreshEvery === 0 || count % forceEvery === 0;   // legacy: re-read everything every N polls
+        const t0 = performance.now();
+        void poll(force).finally(() => {
+          if (timeLog) console.log(`[Log-Hog-Next] poll #${count}${force ? " (forced)" : ""}: ${Math.round(performance.now() - t0)}ms`);
+          timer = setTimeout(tick, document.hidden ? bg : fg);
+        });
+      }
     };
     timer = setTimeout(tick, fg);
     const vis = () => { if (!document.hidden) document.title = "Log-Hog-Next"; };
     document.addEventListener("visibilitychange", vis);
     return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", vis); };
   }, [paused, raw, poll, loading !== null]);
+
+  /* scroll logs to the bottom on update (scrollOnUpdate / scrollEvenIfScrolled / logLoadForceScrollToBot) */
+  useEffect(() => {
+    if (!asBool(raw.scrollOnUpdate, true)) return;
+    const els = document.querySelectorAll<HTMLElement>('[id^="logTd"][id$="Width"]');
+    els.forEach((td) => {
+      const el = td.parentElement?.parentElement?.parentElement?.parentElement as HTMLElement | null | undefined;
+      if (!el) return;
+      const prev = Number(el.dataset.prevH ?? 0);
+      const atBottom = !prev || el.scrollTop + el.clientHeight >= prev - 40;
+      if (!dirInvert && (asBool(raw.scrollEvenIfScrolled, true) || atBottom)) el.scrollTo({ top: el.scrollHeight });
+      el.dataset.prevH = String(el.scrollHeight);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [logs]);
+
+  /* title count (notificationCountTitle) */
+  useEffect(() => {
+    if (loading) return;
+    const total = Object.values(unread).reduce((a, b) => a + b, 0);
+    const l = String(raw.notificationTitleCountLeftMod ?? "("), r = String(raw.notificationTitleCountRightMod ?? ")");
+    document.title = total && asBool(raw.notificationCountTitle, true) ? `${l}${total}${r} Log-Hog-Next` : "Log-Hog-Next";
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unread, loading === null]);
 
   /* ---------- actions ---------- */
   const select = (p: string) => {
@@ -184,7 +247,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
   };
   const act = async (action: "clear" | "delete", path: string) => {
     if (!path || path === ONE_LOG) return;
-    if (action === "delete" && !confirm(`Delete ${path}?`)) return;
+    if (action === "delete" && warnOn(raw, "deleteLog") && !confirm(`Delete ${path}?`)) return;
     const res = await fetch("/api/actions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, path }) });
     if (!res.ok) setError(((await res.json()) as { error?: string }).error ?? "Action failed");
     await poll(true);
@@ -193,7 +256,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
   const clearAll = async () => {
     const mode = String(raw.truncateLog);
     if (mode === "false") return void act("clear", active);
-    if (!confirm("Clear all logs?")) return;
+    if (warnOn(raw, "blankFolder") && !confirm("Clear all logs?")) return;
     for (const f of files) await fetch("/api/actions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "clear", path: f.path }) });
     if (asBool(raw.oneLogAllLogClear)) setUpdates([]);
     await poll(true);
@@ -203,8 +266,8 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
   const refetchRaw = async () => { const r = await fetch("/api/settings"); if (r.ok) setRaw((await r.json()) as RawSettings); await poll(true); };
 
   /* ---------- log rendering ---------- */
-  const dateTpl = String(raw.dateTextFormat ?? "MM/|DD/|YYYY |hh:|mm:|ss");
-  const dateOn = asBool(raw.dateTextFormatEnable, true);
+  const dateTpl = dateTemplate(raw) ?? "MM/|DD/|YYYY |hh:|mm:|ss";
+  const dateOn = asBool(raw.dateTextFormatEnable, true) && dateTemplate(raw) !== null;
   const dateBold = asBool(raw.dateTextBold, true);
   const hlLine = asBool(raw.filterContentHighlightLine, true);
   const limit = asBool(raw.filterContentLimit, true);
@@ -265,15 +328,21 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
   }
 
   function Toolbar({ path, win, height }: { path: string; win: number; height: number }) {
-    const top = Math.max(0, height / 2 - TOOLBAR_H / 2);
+    if (!asBool(raw.bottomBarIndexShow, true)) return null;
+    const winInner = height - 2;                       // visible height of the log window
+    const place = String(raw.bottomBarIndexType ?? "center");
+    const pos: React.CSSProperties = place === "top" ? { top: 0 }
+      : place === "bottom" ? { top: winInner, transform: "translateY(-100%)" }
+      : place === "full" ? { top: 0, height: winInner, display: "flex", flexDirection: "column", justifyContent: "space-evenly" }
+      : { top: winInner / 2, transform: "translateY(-50%)" };
     const paused1 = !!singlePaused[path];
     const a = (id: string, title: string, onClick: () => void, img: string, hide = false) => (
       <a key={id} id={id} title={title} onClick={onClick} style={hide ? { display: "none" } : undefined}><img className="altImage" src={`/img/${img}`} alt={title} title={title} style={{ margin: 5 }} height="20px" /></a>
     );
     const scroll = (to: "top" | "bottom") => { const el = document.getElementById(`logTd${win}Width`)?.parentElement?.parentElement?.parentElement?.parentElement; if (el) (el as HTMLElement).scrollTo({ top: to === "top" ? 0 : el.scrollHeight }); };
     return (
-      <div style={{ display: "block", position: "relative", height: 0, width: 0, padding: 0 }}>
-        <div className="backgroundForSideBarMenu addBorder" id={`titleContainer${win}`} style={{ display: "inline-block", width: 31, padding: 0, position: "absolute", overflowX: "hidden", top, left: 0, zIndex: 3 }}>
+      <div style={{ display: "block", position: "sticky", top: 0, height: 0, width: 0, padding: 0, zIndex: 3 }}>
+        <div className="backgroundForSideBarMenu addBorder" id={`titleContainer${win}`} style={{ display: "inline-block", width: 31, padding: 0, position: "absolute", overflowX: "hidden", left: 0, zIndex: 3, ...pos }}>
           {a(`showInfoLink${win}`, "More Info", () => setInfo(path), "info.png")}
           {paused1 ? a(`playSingleLog${win}`, "Play", () => setSinglePaused((s) => ({ ...s, [path]: false })), "Play.png") : a(`pauseSingleLog${win}`, "Pause", () => setSinglePaused((s) => ({ ...s, [path]: true })), "Pause.png")}
           {a(`singleLogRefresh${win}`, "Refresh", () => { setSinglePaused((s) => ({ ...s, [path]: false })); void poll(true); }, "Refresh.png")}
@@ -293,6 +362,10 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
   const [rows, cols] = layout.split("x").map((n) => parseInt(n, 10) || 1) as [number, number];
   const winCount = multiOn ? rows * cols : 1;
   const winPath = (i: number) => (winCount === 1 ? active : windows[i] ?? files[i]?.path ?? "");
+  const hdrH = headerRef.current?.offsetHeight ?? 50;
+  const menuStyle: React.CSSProperties = menuLoc === "bottom" ? { position: "fixed", display: "block", left: 0, right: 0, bottom: 0, top: "auto", borderTop: "1px solid var(--line)", borderBottom: 0 }
+    : menuLoc === "left" || menuLoc === "right" ? { position: "fixed", display: "block", top: hdrH, bottom: 0, [menuLoc]: 0, width: 180, overflowY: "auto", maxHeight: "none", borderBottom: 0 }
+    : { position: "absolute", display: "block", top: hdrH };
   const winH = dims.h / (multiOn ? rows : 1);
 
   function oneLogView() {
@@ -304,7 +377,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
     );
     return <>{updates.map((u) => (
       <Fragment key={u.id}>
-        <div className={`settingsHeader ${u.fresh && (hl === "titleBar" || hl === "all") ? "newLine" : ""}`} style={{ paddingLeft: 40, cursor: "pointer" }} onClick={() => select(u.path)}>{u.name}</div>
+        <div className={`settingsHeader ${u.fresh && (hl === "titleBar" || hl === "all") ? "newLine" : ""}`} style={{ paddingLeft: 40, cursor: "pointer" }} onClick={() => { if (asBool(raw.oneLogNewBlockClick, true)) select(u.path); }}>{u.name}</div>
         <div className={`settingsDiv ${u.fresh && (hl === "body" || hl === "all") ? "newLine" : ""}`} style={{ maxHeight: maxH, overflow: "auto" }}>
           <table className="oneLogTable" width="100%" style={{ borderSpacing: 0 }}><tbody>{u.lines.map((l, i) => {
             const pl = parseLine(l, dateTpl, dateOn);
@@ -317,20 +390,37 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
 
   function fileRefs(path: string) {
     const f = logs[path]?.fileData;
-    if (!f || f.length === 0) return null;
+    if (!f || f.length === 0 || moduleOff(raw, "advancedLogFormatEnabled") || !asBool(raw.logFormatFileEnable, true)) return null;
+    const hideMissing = asBool(raw.logFormatFileHideError, true), hideUnreadable = asBool(raw.logFormatFileHideReadError, true);
+    const blocks = f.filter((c) => !(c.error && (/not exist|no longer|ENOENT|not found/i.test(c.error) ? hideMissing : hideUnreadable)));
+    if (blocks.length === 0) return null;
+    const lineNums = asBool(raw.logFormatFileLineCount, true), sepTitle = asBool(raw.logFormatFileTitleSeperateLine, true);
     return (
       <div style={{ padding: "5px 31px" }}>
-        {f.map((c) => (
-          <div key={c.match} className="settingsDiv" style={{ margin: "5px 0", padding: 5 }}>
-            <b>{c.visiblePath}:{c.line}</b>{c.permissions ? ` [${c.permissions}]` : ""}
-            {c.error ? <div>{c.error}</div> : <pre style={{ margin: 0 }}>{c.lines?.map((l) => <div key={l.n} className={l.n === c.line ? "highlight" : ""}>{String(l.n).padStart(5)}  {l.text}</div>)}</pre>}
+        {blocks.map((c) => (
+          <div key={c.match} className="fileContext settingsDiv" style={{ margin: "5px 0", padding: 5 }}>
+            <div className="fileContextTitle" style={sepTitle ? { display: "block", marginBottom: 4 } : { display: "inline-block" }}><b>{c.visiblePath}:{c.line}</b>{c.permissions ? ` [${c.permissions}]` : ""}</div>
+            {c.error ? <div>{c.error}</div> : <pre style={{ margin: 0 }}>{c.lines?.map((l) => <div key={l.n} className={l.n === c.line ? "highlight" : ""}>{lineNums ? `${String(l.n).padStart(5)}  ` : ""}{l.text}</div>)}</pre>}
           </div>
         ))}
       </div>
     );
   }
 
-  const groupIndex = (f: FileMeta) => Math.max(0, [...new Set(files.map((x) => x.group))].indexOf(f.group));
+
+  const groupKey = (f: FileMeta) => (String(raw.groupByType) === "file" ? f.path : f.group);
+  const groupIndex = (f: FileMeta) => (asBool(raw.groupByColorEnabled, true) ? Math.max(0, [...new Set(files.map(groupKey))].indexOf(groupKey(f))) : 0);
+  const groups = [...new Set(files.map((f) => f.group).filter(Boolean))];
+  const shownFiles = files.filter((f) => {
+    if (asBool(raw.hideEmptyLog) && !(logs[f.path]?.log ?? "").trim() && active !== f.path) return false;
+    if (groupSel && f.group !== groupSel) return false;
+    if (filterOn && searchType === "title" && filter) {
+      const hay = [label(f, raw), asBool(raw.filterTitleIncludeGroup, true) ? f.group : "", asBool(raw.filterTitleIncludePath, true) ? f.path : ""].join("\n");
+      const hit = new RegExp(esc(filter), ci ? "i" : "").test(hay);
+      return hit !== invert;
+    }
+    return true;
+  });
   const lastLine = (p: string) => (logs[p]?.log ?? "").trim().split("\n").pop() ?? "";
   const hdr = (id: string, title: string, img: string, onClick: () => void, hide = false) => (
     <div key={id} id={`${id}Div`} onClick={onClick} className="menuImageDiv" style={hide ? { display: "none" } : undefined}>
@@ -341,8 +431,10 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
 
   return (
     <>
+      <style>{settingsCss(raw)}</style>
+      {toast && <div id="inlineNotification" role="status" style={{ position: "fixed", zIndex: 50, padding: "8px 14px", borderRadius: 8, boxShadow: "0 6px 24px rgba(0,0,0,.4)", ...toastPos(String(raw.notificationInlineLocation ?? "center")) }}>{toast}</div>}
       <div className="backgroundForMenus" id="header" ref={headerRef}>
-        <div id="menuButtons" style={{ display: "block" }}>
+        <div id="menuButtons">
           <span id="menuButtonLeft">
             {hdr("menuImage", "Menu", "menu.png", () => setMenuView("about"))}
             {hdr("notificationNotClicked", "Notifications", notes.some((n) => !n.viewed) ? "notificationFull.png" : "notification.png", () => setMenuView("notifications"), asBool(raw.hideNotificationIcon))}
@@ -354,6 +446,11 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
           </span>
           <span id="menuButtonMiddle" />
           <div id="menuButtonRight" style={{ float: "right" }}>
+            {asBool(raw.groupDropdownInHeader, true) && groups.length > 1 && (
+              <span className="selectDiv" style={{ marginRight: 6 }}><select title="Group" value={groupSel} onChange={(e) => setGroupSel(e.target.value)}>
+                <option value="">All groups</option>{groups.map((g) => <option key={g} value={g}>{g}</option>)}
+              </select></span>
+            )}
             {filterOn && asBool(raw.filterSearchInHeader, true) && (filterVisible ? (
               <span className="indexHeaderFilterGroup">
                 <span onClick={() => { setFilterVisible(false); if (asBool(raw.clearFilterValueOnClose, true)) setFilter(""); }} style={{ cursor: "pointer" }}><img className="menuImage" src="/img/close.png" height="30px" alt="Close" /></span>
@@ -366,23 +463,23 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
         </div>
       </div>
 
-      <div className="backgroundForMenus" id="menu" ref={menuRef} style={{ position: "absolute", display: "block", top: headerRef.current?.offsetHeight ?? 50 }}>
+      <div className="backgroundForMenus" id="menu" ref={menuRef} style={menuStyle}>
         {oneLogOn && (
           <a title="oneLog" id="oneLog" className={`oneLogButton buttonColor1 IgnoreAllGroupLogicGroup allGroup index ${active === ONE_LOG ? "active" : ""}`} onClick={() => select(ONE_LOG)} style={{ display: "inline-block" }}>
             <span className="currentWindowNum" /> oneLog <span className="menuCounter" />
           </a>
         )}
-        {files.map((f) => (
-          <a key={f.path} title={lastLine(f.path) || f.path} id={f.path.replace(/\W/g, "")} className={`buttonColor${(groupIndex(f) % 5) + 2} allGroup index Group ${active === f.path ? "active" : ""} ${unread[f.path] ? "updated" : ""}`} onClick={() => select(f.path)}>
+        {shownFiles.map((f) => (
+          <a key={f.path} title={String(raw.logTitle) === "filePath" ? f.path : lastLine(f.path) || f.path} id={f.path.replace(/\W/g, "")} className={`buttonColor${(groupIndex(f) % 5) + 2} allGroup index Group ${active === f.path ? "active" : ""} ${unread[f.path] ? "updated" : ""}`} onClick={() => select(f.path)}>
             {multiOn && winCount > 1 && windows.indexOf(f.path) >= 0 ? <span className="currentWindowNum">{windows.indexOf(f.path) + 1}. </span> : <span className="currentWindowNum" style={{ display: "none" }} />}
-            {label(f)} <span className="menuCounter">{unread[f.path] || ""}</span>
+            {label(f, raw)} <span className="menuCounter">{unread[f.path] || ""}</span>
           </a>
         ))}
       </div>
 
-      <div id="main" className="addBorder" style={{ height: dims.h }}>
+      <div id="main" className="addBorder" style={{ height: dims.h, ...(menuLoc === "bottom" ? { bottom: dims.menuH } : {}), ...(menuLoc === "left" ? { left: 180, width: "calc(100% - 180px)" } : menuLoc === "right" ? { width: "calc(100% - 180px)" } : {}) }}>
         {sideOpen && (
-          <div id="settingsSideBar" className="fullScreenMenuLeftSidebar" style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 260, overflow: "auto", padding: 10, zIndex: 4 }}>
+          <div id="settingsSideBar" className="fullScreenMenuLeftSidebar" style={{ display: "block", position: "absolute", left: 0, top: 0, bottom: 0, width: 260, overflow: "auto", padding: 10, zIndex: 4 }}>
             <h2>Local Session Settings:</h2>
             {multiOn && <><h3 className="addBorderBottom">Window Layout</h3>
               <div className="selectDiv"><select value={layout} onChange={(e) => setLayout(e.target.value)}>
@@ -403,7 +500,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
         ) : files.length === 0 && !error ? (
           <div className="errorMessageLog errorMessageGreenBG" style={{ marginTop: "2%" }}> There are currently no logs to display. Add a file or folder from the main menu → Watchlist. </div>
         ) : (
-          <table id="log" cellSpacing={0} cellPadding={0} style={{ width: "100%", display: "block", paddingLeft: sideOpen ? 260 : 0 }}>
+          <table id="log" cellSpacing={0} cellPadding={0} style={{ display: "table", width: sideOpen ? "calc(100% - 260px)" : "100%", marginLeft: sideOpen ? 260 : 0 }}>
             <tbody>
               {Array.from({ length: multiOn ? rows : 1 }, (_, r) => (
                 <tr key={r}>

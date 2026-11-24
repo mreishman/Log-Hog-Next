@@ -1,13 +1,18 @@
 "use client";
 
 import { Fragment, useState } from "react";
-import { asBool, optionsOf, toList, type RawSettings, type RowDef, type SectionDef, type VarDef } from "@/lib/legacy-settings";
+import { asBool, asList, optionsOf, toList, type RawSettings, type RowDef, type SectionDef, type VarDef } from "@/lib/legacy-settings";
 
 interface Props {
   section: SectionDef;
   values: RawSettings;
   onSaved: (next: RawSettings) => void;
 }
+
+const MODULE_KEYS = ["advancedLogFormatEnabled", "backupNumConfigEnabled", "filterEnabled", "enableHistory", "enableMultiLog", "oneLogEnable", "rightClickMenuEnable", "themesEnabled"];
+
+/** Settings that only applied to the PHP server; they have no effect in Log-Hog-Next so they are not shown. */
+const HIDDEN = /^(shellOrPhp|sendCrashInfoPHP|showErrorPhpFileOpen|logTrimMacBSD|successVerifyNum|ipWhitelist|layoutVersion|logFormatPhp.*)$/;
 
 function Field({ v, value, set }: { v: VarDef; value: unknown; set: (val: unknown) => void }) {
   const text = value === undefined || value === null ? "" : String(value);
@@ -64,8 +69,15 @@ export function SettingsSection({ section, values, onSaved }: Props) {
   const [draft, setDraft] = useState<RawSettings>({});
   const [msg, setMsg] = useState("");
   const [backups, setBackups] = useState<{ id: number; createdAt: string }[] | null>(null);
-  const current = (k: string) => (k in draft ? draft[k] : values[k]);
-  const set = (k: string) => (val: unknown) => setDraft((d) => ({ ...d, [k]: val }));
+  // Module toggles are stored as one list (moduleDisabledList); a module is enabled unless listed there.
+  const disabledList = () => asList("moduleDisabledList" in draft ? draft.moduleDisabledList : values.moduleDisabledList);
+  const current = (k: string) => (MODULE_KEYS.includes(k) ? (disabledList().includes(k) ? "false" : "true") : k in draft ? draft[k] : values[k]);
+  const set = (k: string) => (val: unknown) => setDraft((d) => {
+    if (!MODULE_KEYS.includes(k)) return { ...d, [k]: val };
+    const list = new Set(asList("moduleDisabledList" in d ? d.moduleDisabledList : values.moduleDisabledList));
+    if (String(val) === "false") list.add(k); else list.delete(k);
+    return { ...d, moduleDisabledList: [...list] };
+  });
   const dirty = Object.keys(draft).length > 0;
 
   async function save() {
@@ -87,7 +99,7 @@ export function SettingsSection({ section, values, onSaved }: Props) {
   function renderRow(row: RowDef, i: number): React.ReactNode {
     const info = row.info ? <div style={{ fontSize: "80%", opacity: 0.7 }}>{row.info}</div> : null;
     if (row.type === "single" && row.var) {
-      if (row.var.type === "hidden") return null;
+      if (row.var.type === "hidden" || HIDDEN.test(row.var.key ?? "")) return null;
       return <li key={i}>{info}<Field v={row.var} value={current(row.var.key ?? "")} set={set(row.var.key ?? "")} /></li>;
     }
     if (row.type === "linked") {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { asBool, type RawSettings } from "@/lib/legacy-settings";
+import { asBool, warnOn, type RawSettings } from "@/lib/legacy-settings";
 
 interface FileInfo { Include: boolean; Trim: boolean; Delete: boolean; Name: string; Alert: boolean; GrepFilter?: string }
 interface Row {
@@ -114,7 +114,7 @@ export function WatchlistPanel({ raw, onChanged, addRequest, more }: { raw: RawS
   const patch = (key: string, p: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...p } : r)));
   const move = (i: number, d: number) => setRows((rs) => { const n = [...rs]; const j = i + d; if (j < 0 || j >= n.length) return rs; [n[i], n[j]] = [n[j]!, n[i]!]; return n; });
   const dup = (r: Row) => setRows((rs) => [...rs, { ...r, key: newKey(), id: undefined, fileInfo: { ...r.fileInfo } }]);
-  const del = (r: Row) => { if (!asBool(raw.removeFolder, true) || confirm("Are you sure you want to remove this entry from your watchlist?")) setRows((rs) => rs.filter((x) => x.key !== r.key)); };
+  const del = (r: Row) => { if (!warnOn(raw, "removeFolder") || confirm("Are you sure you want to remove this entry from your watchlist?")) setRows((rs) => rs.filter((x) => x.key !== r.key)); };
   const fi = (r: Row, path: string): FileInfo => ({ Include: true, Trim: r.excludeTrim, Delete: false, Name: "", Alert: r.alertEnabled, GrepFilter: "", ...r.fileInfo[path] });
   const setFi = (r: Row, path: string, p: Partial<FileInfo>) => patch(r.key, { fileInfo: { ...r.fileInfo, [path]: { ...fi(r, path), ...p } } });
 
@@ -127,7 +127,7 @@ export function WatchlistPanel({ raw, onChanged, addRequest, more }: { raw: RawS
   function split(r: Row) {
     const files = info[r.key]?.files ?? [];
     if (!files.length) return;
-    if (asBool(raw.removeFolder, true) && !confirm("Are you sure you want to split the files into new watch blocks?")) return;
+    if (warnOn(raw, "removeFolder") && !confirm("Are you sure you want to split the files into new watch blocks?")) return;
     setRows((rs) => {
       const at = rs.findIndex((x) => x.key === r.key);
       const made = files.filter((f) => fi(r, f.path).Include).map((f) => ({ ...blank(raw, "file", f.path), name: fi(r, f.path).Name, excludeTrim: fi(r, f.path).Trim, alertEnabled: fi(r, f.path).Alert, grepFilter: fi(r, f.path).GrepFilter ?? "", groupName: r.groupName }));

@@ -1,7 +1,7 @@
 import { unlink } from "node:fs/promises";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getSettings, listWatch } from "@/lib/config-service";
+import { getRawSettings, getSettings, listWatch } from "@/lib/config-service";
 import { snapshotFile } from "@/lib/history";
 import { resolveWatchFiles } from "@/lib/logs/poll";
 import { clearFile } from "@/lib/logs/trim";
@@ -17,12 +17,15 @@ export async function POST(req: Request) {
   if (!files.some((f) => f.path === path)) return NextResponse.json({ error: "Not a watched file" }, { status: 404 });
   try {
     const settings = await getSettings();
+    const rawS = await getRawSettings();
+    const keepHist = Number(rawS.saveTmpLogNum ?? 2);
+    const keepArch = String(rawS.saveArchiveLogLimit ?? "true") === "false" ? undefined : Number(rawS.saveArchiveLogNum ?? 5);
     // History keeps cleared logs, archive keeps deleted ones (legacy tmp/loghogBackup{History,Archive}Logs).
     if (settings.saveTmpLogOnClear && moduleEnabled(settings, "enableHistory")) {
-      await snapshotFile(path, action === "clear" ? "history" : "archive");
+      await snapshotFile(path, action === "clear" ? "history" : "archive", undefined, action === "clear" ? keepHist : keepArch);
     }
     if (action === "save") {
-      await snapshotFile(path, "history");
+      await snapshotFile(path, "history", undefined, keepHist);
       return NextResponse.json({ ok: true });
     }
     if (action === "clear") await clearFile(path);

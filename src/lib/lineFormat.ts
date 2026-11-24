@@ -1,8 +1,9 @@
 export interface ParsedLine { ts: string | null; text: string }
 
-// "2026-11-23T12:00:00Z ..." / "2026-11-23 12:00:00,123 ..." / "[23/Nov/2026:12:00:00 +0000] ..."
+// "11/23/2026 12:00:00" / "2026-11-23T12:00:00Z ..." / "2026-11-23 12:00:00,123 ..." / "[23/Nov/2026:12:00:00 +0000] ..."
 const ISO = /^\s*\[?(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?\]?[ :-]*/;
 const CLF = /^\s*\[?(\d{2})\/([A-Za-z]{3})\/(\d{4}):(\d{2}):(\d{2}):(\d{2})(?: [+-]\d{4})?\]?[ :-]*/;
+const US = /^\s*\[?(\d{1,2})\/(\d{1,2})\/(\d{4})[ T,]+(\d{2}):(\d{2}):(\d{2})(?:[.,]\d+)?\]?[ :-]*/; // 11/23/2026 09:44:09
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
 /**
@@ -17,6 +18,8 @@ export function parseLine(line: string, template: string, enabled: boolean): Par
   if (!enabled) return { ts: null, text: line };
   let m = ISO.exec(line);
   if (m) return { ts: formatDate(template, { Y: m[1]!, M: m[2]!, D: m[3]!, h: m[4]!, m: m[5]!, s: m[6]! }), text: line.slice(m[0].length) };
+  m = US.exec(line);
+  if (m) return { ts: formatDate(template, { Y: m[3]!, M: m[1]!.padStart(2, "0"), D: m[2]!.padStart(2, "0"), h: m[4]!, m: m[5]!, s: m[6]! }), text: line.slice(m[0].length) };
   m = CLF.exec(line);
   if (m) {
     const mi = MONTHS.indexOf(m[2]!.toLowerCase());

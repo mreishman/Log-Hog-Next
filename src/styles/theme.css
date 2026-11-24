@@ -1,1 +1,230 @@
-#menu,.menu{background:#222}#menu a,.menu a{background:#2a912a;color:#fff}#menu a.updated,.menu a.updated{background:#912a2c;color:#fff}#menu a.updated:hover,.menu a.updated:hover{background:#fdf}#menu a:hover,.menu a:hover{color:#000;background:#fff}#menu a.active,.menu a.active{color:#000;background:#fff}#menu2{background:#444;border-bottom:1px solid #fff;box-shadow:0 5px 10px rgba(0,0,0,.5)}#menu2 a{background:#2a912a;color:#fff}#menu2 a:hover{color:#000;background:#fff}#menu2 a.active{color:#000;background:#fff}.link:hover,.linkSmall:hover{color:#000;background:#fff}.notificationTriangle{border-bottom:12px solid #fff}.dropdownHolder{color:#000;background:#fff;border:1px solid #000;border-bottom:3px solid #000}.dropdownHolder td{color:#000}.dropdownHolder th{color:#000}.linkSmallHover{color:#000;background:#fff;border:1px solid #000}#log{color:#fff}#titleContainer{color:#000;background:#ccc}.backgroundForSideBarMenu{background:#ccc;color:#000}.backgroundForSideBarMenu td{color:#000}.popupForInfo{background:#ccc;border:1px solid #fff;color:#000}.currentWindowNum{color:#fff}.backgroundForMenus{background:#222}.sidebarCurrentWindowNum{border-top:1px solid #000;border-bottom:1px solid #000;background:#fff;color:#000}.currentWindowNumSelected{color:#fff;background:#000;border-top:1px solid #000;border-bottom:1px solid #000}.settingsDiv{background:#444;border:1px solid #fff}.settingsDivRemoveTop{border-top:0}#log div{padding:.25em 1em}.settingsDiv{margin:10px;margin-top:0}.settingsDivRemoveBottom{border-bottom:0;padding-bottom:0;margin-bottom:0}.settingsHeader{background:#222;color:#fff}.settingsHeader .linkSmall:hover{border:1px solid #000}.settingsHeader button{background:#2a912a;border:solid 1px #fff;color:#fff}.settingsHeader button:hover{border:1px solid #000;color:#000;background:#fff}.settingsDiv p a{color:#fff}.link{background:#2a912a;border:solid 1px #fff;color:#fff}.linkSmall{background:#2a912a;border:solid 1px #fff;color:#fff}.selected,.selectDropdown:hover{background:#fff;color:#000}.context-menu{background:#2a912a;border:1px solid #fff;box-shadow:0 0 5px #000}.context-menu__item:hover{background:#fff}.context-menu__item:hover a{color:#000}.context-menu__item a{color:#fff}.dropdown-content{background:#2a912a;border:1px solid #fff;box-shadow:0 0 5px #000}.dropdown-content a{color:#fff}.dropdown-content a:hover{color:#000}.dropdown-content__item:hover{background:#fff}.loadingSpinner{background:#444;border:1px solid #fff}.selectDiv{background:#2a912a;border:1px solid #fff}.selectDiv select{color:#fff}.selectDiv option{color:#000}::-webkit-scrollbar-track{background:#222}::-webkit-scrollbar-thumb{background:#ccc}::-webkit-scrollbar-thumb:hover{background:#fff}.fullScreenMenuUL{background:#000;border-right:1px solid #fff}.fullScreenMenuUL li{background:#000;color:#fff}.fullScreenMenuLeftSidebar{background:#000;border-right:1px solid #fff;color:#fff}.fullScreenMenuLeftSidebar ul{list-style:none;padding:0}.fullScreenMenuLeftSidebar ul li{padding-bottom:10px}.fullScreenMenuLeftSidebar td{background:#000;color:#fff}.fullScreenMenuLeftSidebar a{color:#fff}.fullScreenMenuLeftSidebar a:visited{color:#fff}.settingsUlSub{background:#000;border-right:1px solid #fff}.notificationPreviewLog{border:1px solid #fff}.noNotificationsNotification{background-color:#444;color:#fff}.log table:not(.oneLogTable):not(.logCode) tr:not(.highlight):not(.newLine) td:not(.highlight):not(.newLine) div.settingsDiv{color:#fff}.themeDiv{background:#000;color:#fff}.themeDiv .notificationText,.themeDiv .actionTime{color:#fff}.altImage{filter:invert(100%)}
+/*
+ * Log-Hog-Next theme. Replaces the legacy theme.css + generated colour block.
+ * Everything colourful goes through the variables below, so a settings-driven generator
+ * (the legacy "Main Style" / "Log Tabs Colors" settings) only has to override these on :root.
+ *
+ * Meaning of colour: verdigris = where you are (selection, focus, progress),
+ * amber = something changed (updated tabs, new lines), periwinkle = filter matches.
+ */
+:root {
+  --bg: #0f1318;
+  --panel: #151a21;
+  --raised: #1d242e;
+  --raised-2: #26303d;
+  --input: #0b0e12;
+  --line: #262e3a;
+  --line-strong: #364152;
+  --text: #dbe2ec;
+  --muted: #8592a6;
+  --accent: #4fc3b0;
+  --amber: #f0b44c;
+  --danger: #ef6a5e;
+  --match: #7b8cde;
+  --radius: 8px;
+  --ui: "Segoe UI Variable Text", "Segoe UI", "SF Pro Text", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --mono: "Cascadia Code", "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, "Liberation Mono", monospace;
+  color-scheme: dark;
+}
+
+html { scrollbar-color: var(--line-strong) transparent; }
+body, #main { background: var(--bg); color: var(--text); font-family: var(--ui); font-size: 13px; line-height: 1.45; }
+::selection { background: rgba(79, 195, 176, .35); }
+a { color: var(--accent); }
+h1, h2, h3, h4 { font-weight: 600; letter-spacing: -.01em; }
+
+/* ---------- scrollbars ---------- */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: #4a586d; background-clip: padding-box; border: 2px solid transparent; }
+.backgroundForSideBarMenu::-webkit-scrollbar { width: 0; }
+
+/* ---------- header and tab strip ---------- */
+#header, .backgroundForMenus { background: var(--bg); color: var(--text); }
+#header { border-bottom: 1px solid var(--line); }
+#menuButtons { padding: 6px 10px; display: flex; align-items: center; }
+#menuButtonLeft { display: flex; align-items: center; gap: 2px; }
+#menuButtons .menuImageDiv { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; margin: 0; border-radius: var(--radius); }
+#menuButtons .menuImageDiv:hover { background: var(--raised); }
+#menuButtons .menuImage { height: 20px; width: auto; opacity: .85; transform: none; }
+#menuButtons .menuImageDiv:hover .menuImage { opacity: 1; transform: none; }
+#menuButtonRight { margin-left: auto; display: flex; align-items: center; }
+#menuButtonRight .menuImage { height: 20px; }
+#searchFieldInput { height: 32px; width: 220px; margin-right: 6px; }
+
+#menu { background: var(--bg); border-bottom: 1px solid var(--line); padding: .15em .6em; max-height: 134px; }
+#menu a.index {
+  display: inline-flex; align-items: center; gap: .5em; margin: .35em .15em; padding: .4em .8em .4em .75em;
+  background: var(--raised); color: var(--muted); border: 1px solid transparent; border-radius: var(--radius);
+  box-shadow: inset 3px 0 0 var(--tab, var(--accent)); transition: background .15s, color .15s, border-color .15s;
+}
+#menu a.buttonColor1 { --tab: var(--accent); }
+#menu a.buttonColor2 { --tab: #7b8cde; }
+#menu a.buttonColor3 { --tab: #b58be0; }
+#menu a.buttonColor4 { --tab: #d3a665; }
+#menu a.buttonColor5 { --tab: #d97f94; }
+#menu a.index:hover { background: var(--raised-2); color: var(--text); }
+#menu a.index.active { background: var(--raised-2); color: #fff; border-color: var(--line-strong); }
+#menu a.index.updated { color: var(--text); }
+#menu a.index.updated::before {
+  content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--amber); flex: none;
+  animation: tab-pulse 2.2s ease-in-out infinite;
+}
+@keyframes tab-pulse { 50% { box-shadow: 0 0 0 4px rgba(240, 180, 76, .18); } }
+#menu a .menuCounter {
+  padding: 0 .5em; min-width: 1.6em; text-align: center; border-radius: 999px; background: var(--amber); color: #1a1405;
+  font-size: 11px; font-weight: 700; line-height: 1.6;
+}
+#menu a .menuCounter:empty, #menu a .currentWindowNum:empty { display: none; }
+.currentWindowNum, .currentWindowNumSelected, .pinWindowContainer { color: var(--muted); }
+.pinWindowContainer { display: none; }
+
+/* ---------- log area ---------- */
+#main { border-top: 0; }
+#main.addBorder { border: 0; }
+td.logTdWidth.addBorder { border: 1px solid var(--line); }
+#log { color: var(--text); }
+.log, #firstLoad { font-family: var(--mono); font-size: 12.5px; line-height: 1.55; }
+.log, #firstLoad, .log table:not(.oneLogTable):not(.logCode) tr:not(.highlight):not(.newLine) td:not(.highlight):not(.newLine) { color: var(--text); background-color: rgba(0, 0, 0, 0); }
+.log table td { padding: 1px 6px; }
+.log table tr:hover > td { background-color: rgba(255, 255, 255, .025); }
+.log td b { font-weight: 500; color: var(--muted); }
+.logLinePaddingHeight { height: 1px; }
+.logLineBorder { border-bottom: 1px solid rgba(255, 255, 255, .045); padding: 0 !important; }
+.logLineHide { display: none; min-height: 16px; }
+#log div { padding: 0; }
+.log div.highlightDiv, .highlightDiv, #log div.highlightDiv { background: var(--amber); color: #1a1405; display: inline-block; padding: 0 2px; border-radius: 3px; }
+.highlight, .highlight td { background-color: rgba(123, 140, 222, .16) !important; color: var(--text) !important; }
+.newLine, .newLine td { background-color: rgba(240, 180, 76, .15); color: var(--text); }
+.newLine td:first-child { box-shadow: inset 3px 0 0 var(--amber); }
+.highlight .settingsDiv, .newLine .settingsDiv { background-color: transparent; border: 1px solid var(--line-strong); }
+.logCode { background-color: var(--input); border: 1px solid var(--line); border-radius: var(--radius); color: var(--text); padding: 10px 0; max-height: 205px; overflow: auto; }
+
+/* per-window side toolbar: a quiet rail, brighter on hover */
+.backgroundForSideBarMenu { background: var(--panel); color: var(--text); }
+.backgroundForSideBarMenu td { color: var(--text); }
+.backgroundForSideBarMenu.addBorder { border: 1px solid var(--line-strong); border-left: 0; }
+[id^="titleContainer"] { border-radius: 0 10px 10px 0; box-shadow: 0 8px 24px rgba(0, 0, 0, .45); }
+[id^="titleContainer"] a { display: block; border-radius: 6px; margin: 2px; }
+[id^="titleContainer"] a:hover { background: var(--raised-2); }
+.altImage { filter: none; opacity: .75; }
+a:hover > .altImage, a:hover .altImage { opacity: 1; }
+.popupForInfo { background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--text); }
+
+/* gear sidebar with the local session settings */
+#settingsSideBar { display: block; }
+.fullScreenMenuLeftSidebar, .fullScreenMenuLeftSidebar td { background: var(--panel); color: var(--text); }
+.fullScreenMenuLeftSidebar { border-right: 1px solid var(--line); }
+.fullScreenMenuLeftSidebar a, .fullScreenMenuLeftSidebar a:visited { color: var(--text); }
+.fullScreenMenuLeftSidebar ul { list-style: none; padding: 0; }
+.fullScreenMenuLeftSidebar ul li { padding-bottom: 10px; }
+.fullScreenMenuLeftSidebar .menuTitle { font-size: 150%; }
+.fullScreenMenuLeftSidebar h2 { font-size: 15px; margin: 4px 0 10px; }
+.fullScreenMenuLeftSidebar h3 { font-size: 12px; font-weight: 600; color: var(--muted); margin: 14px 0 8px; padding-bottom: 6px; }
+
+/* ---------- panels, headers, form controls ---------- */
+.settingsHeader { background: transparent; color: var(--text); font-weight: 600; padding: .65em .4em; margin: 10px 12px 0; }
+.settingsHeader .linkSmall:hover { border-color: var(--accent); }
+.settingsDiv { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin: 6px 12px 12px; }
+.settingsDivRemoveTop { border-top: 0; }
+.settingsDivRemoveBottom { border-bottom: 0; padding-bottom: 0; margin-bottom: 0; }
+.settingsDiv p a { color: var(--accent); }
+.settingsBuffer { color: var(--muted); }
+.settingsHeaderButtons { margin-top: -2px; }
+.settingsUl li { padding: 8px 10px; }
+.settingsUlFS, .settingsUlSub { background: transparent; }
+.themeDiv { background: var(--raised); color: var(--text); }
+.themeDiv .notificationText, .themeDiv .actionTime { color: var(--text); }
+
+input:not([type="color"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]), textarea {
+  background: var(--input); color: var(--text); border: 1px solid var(--line-strong); border-radius: 6px; padding: .35em .6em; font: inherit; max-width: 100%;
+}
+input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+input::placeholder { color: #5d6a7e; }
+input[type="color"] { background: var(--input); border: 1px solid var(--line-strong); border-radius: 6px; padding: 2px; height: 28px; width: 40px; vertical-align: middle; }
+.selectDiv { background: var(--raised); border: 1px solid var(--line-strong); border-radius: 6px; padding: 1px 4px; }
+.selectDiv:hover { border-color: #4a586d; }
+.selectDiv select { color: var(--text); font: inherit; background: transparent; padding: .25em .2em; }
+.selectDiv option, .selectDiv select option { background: var(--raised); color: var(--text); }
+
+.link, .linkSmall {
+  background: var(--raised); color: var(--text); border: 1px solid var(--line-strong); border-radius: 6px; transition: background .12s, border-color .12s;
+}
+.link { padding: .45em .95em; }
+.linkSmall { padding: 4px 9px; margin: 1px 2px; line-height: 1.2; }
+.link:hover, .linkSmall:hover, .settingsHeader button:hover { background: var(--raised-2); color: #fff; border-color: var(--accent); }
+.selected, .selectDropdown:hover { background: var(--raised-2); color: #fff; }
+.settingsHeader button { background: var(--raised); color: var(--text); border: 1px solid var(--line-strong); border-radius: 6px; }
+.linkSmallHover { background: var(--raised-2); color: #fff; border: 1px solid var(--line-strong); border-radius: 6px; }
+.SaveGroupLog .settingsDiv { filter: none; opacity: .5; }
+.watchRow .settingsHeader { background: var(--raised); border-radius: 8px; margin: 10px 10px 0; padding: .5em .7em; }
+.watchRow > .settingsDiv { margin: 0 10px 8px; border-radius: 0 0 10px 10px; border-top: 0; }
+
+progress { -webkit-appearance: none; appearance: none; width: 100%; height: 8px; border: 0; border-radius: 6px; overflow: hidden; background: rgba(255, 255, 255, .08); }
+progress::-webkit-progress-bar { background: rgba(255, 255, 255, .08); border-radius: 6px; }
+progress::-webkit-progress-value { background: var(--accent) !important; border-radius: 6px; transition: width .25s ease; }
+progress::-moz-progress-bar { background: var(--accent) !important; border-radius: 6px; }
+
+.errorMessageLog { font-size: 1.15rem; line-height: 1.5; padding: 1em 1.2em; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--panel); color: var(--text); box-shadow: 0 10px 30px rgba(0, 0, 0, .35); }
+.errorMessageGreenBG { border-color: rgba(79, 195, 176, .5); }
+.errorMessageRedBG { border-color: rgba(239, 106, 94, .6); background: rgba(239, 106, 94, .1); color: var(--text); }
+.addBorder { border: 1px solid var(--line-strong); }
+.addBorderBottom { border-bottom: 1px solid var(--line); }
+.addBorderTop { border-top: 1px solid var(--line); }
+.addBorderLeft { border-left: 1px solid var(--line); }
+.addBorderRight { border-right: 1px solid var(--line); }
+.addBackground { background: var(--raised); color: var(--text); }
+
+/* ---------- full-screen menu ---------- */
+#fullScreenMenu { background: rgba(8, 10, 14, .82); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+#fullScreenMenu > .backgroundForSideBarMenu { background: var(--panel); border: 0; border-bottom: 1px solid var(--line); color: var(--muted); border-radius: 0; box-shadow: none; }
+#fullScreenMenu .menuImageDiv { display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius); }
+.fullScreenMenuUL, .settingsUlSub { background: var(--panel); border-right: 1px solid var(--line); padding-top: 6px !important; }
+.fullScreenMenuUL li { background: transparent; color: var(--text); display: flex; align-items: center; gap: 10px; margin: 2px 8px; padding: .55em .8em; border-radius: var(--radius); }
+.fullScreenMenuUL li.menuTitle, .fullScreenMenuUL li.subMenuTitle { display: block; background: transparent; color: var(--muted); font-size: 12px; font-weight: 600; text-align: left; padding: .9em .8em .4em; margin: 0 8px; cursor: default; }
+.fullScreenMenuUL li:not(.menuTitle):hover { filter: none; background: var(--raised); }
+#fullScreenMenu .selected:not(.noInvert) { filter: none; }
+.fullScreenMenuUL li.selected { background: var(--raised-2); color: #fff; box-shadow: inset 3px 0 0 var(--accent); }
+.fullScreenMenuUL li .menuImage { height: 22px; opacity: .85; }
+.fullScreenMenuUL li.selected .menuImage { opacity: 1; }
+.fullScreenMenuUL .menuImageDiv { width: 24px; height: 24px; }
+.fullScreenMenuLeftSidebar ul li { padding-bottom: .55em; }
+
+/* ---------- notifications ---------- */
+.notificationDiv { background: var(--raised); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: 0 6px 18px rgba(0, 0, 0, .3); }
+.notificationDiv span:not(.linkSmall) table .actionTime { border-right: 1px solid var(--line-strong); color: var(--muted); }
+.noNotificationsNotification { background-color: var(--raised); color: var(--muted); border-radius: 10px; }
+.dropdownHolder, .dropdown-content, .context-menu { background: var(--raised); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: 0 10px 28px rgba(0, 0, 0, .5); }
+.dropdown-content a, .context-menu__item a { color: var(--text); }
+.context-menu__item:hover, .dropdown-content__item:hover { background: var(--raised-2); }
+.notificationTriangle { border-bottom: 12px solid var(--raised); }
+#inlineNotifications { left: 50%; margin-left: -250px; }
+.inlineNotificationsClass { border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised); color: var(--text); }
+.inlineNotificationsClass td { background-color: transparent; color: var(--text); padding: 5px; }
+.inlineNotificationsClass td.invert { -webkit-filter: none; filter: none; }
+@media only screen and (max-width: 500px) { #inlineNotifications { left: 0; right: 0; width: auto; margin-left: 0; } }
+@media only screen and (max-width: 1000px) { .notificationPreviewLog, .previewButtonNotification { display: none; } }
+.notificationPreviewLog { border: 1px solid var(--line); border-radius: var(--radius); }
+.loadingSpinner { background: var(--raised); border: 1px solid var(--line-strong); }
+
+/* ---------- popups and the first-load screen ---------- */
+#popupBG { background-color: rgba(5, 7, 10, .72); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+#popupContent { background: var(--panel); border-radius: 12px; box-shadow: 0 24px 60px rgba(0, 0, 0, .6); border: 1px solid var(--line-strong) !important; }
+#initialLoadContent { color: var(--text); border: 1px solid var(--line-strong); border-radius: 14px; }
+#initialLoadContentContent { background-color: rgba(11, 14, 18, .84); }
+#initialLoadContent h1 { font-size: 1.9rem; margin: 0 0 .3em; }
+#initialLoadContent h2 { font-size: 1.05rem; font-weight: 500; color: var(--muted); margin: 0 0 .2em; }
+#initialLoadContent h3 { font-size: .95rem; font-weight: 500; margin: 0; }
+#initialLoadContentMoreInfo { border-radius: var(--radius); font-family: var(--mono); font-size: 12px; }
+#initialLoadContentBackground { background-color: var(--bg); }
+
+.led-green, .led-yellow, .led-red, .led-blue { transform: scale(.5); }
+
+/* small corrections found while reviewing */
+[id^="upSideBar"] img { transform: rotate(180deg); }
+#fullScreenMenu > .backgroundForSideBarMenu .menuImage { height: 22px; opacity: .8; }
+#fullScreenMenu > .backgroundForSideBarMenu .menuImageDiv { width: 36px; height: 36px; cursor: pointer; }
+#fullScreenMenu > .backgroundForSideBarMenu .menuImageDiv:hover { background: var(--raised); }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

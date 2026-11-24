@@ -7,13 +7,20 @@ export type HistoryKind = "history" | "archive";
 const MAX_BYTES = 5 * 1024 * 1024;
 
 /** Snapshot a file's content (last 5 MB) before it is cleared/deleted. */
-export async function snapshotFile(path: string, kind: HistoryKind, profile = DEFAULT_PROFILE): Promise<number | null> {
+export async function snapshotFile(path: string, kind: HistoryKind, profile = DEFAULT_PROFILE, keep?: number): Promise<number | null> {
   const { size } = await stat(path);
   if (size === 0) return null;
   let content = await readFile(path, "utf8");
   if (size > MAX_BYTES) content = content.slice(-MAX_BYTES);
   await ensureProfile(profile);
   const [row] = await db.insert(schema.logHistory).values({ profile, path, kind, content }).returning({ id: schema.logHistory.id });
+  if (keep !== undefined && keep >= 0) {
+    // retention: keep only the newest `keep` snapshots of this file for this kind
+    const old = await db.select({ id: schema.logHistory.id }).from(schema.logHistory)
+      .where(and(eq(schema.logHistory.profile, profile), eq(schema.logHistory.kind, kind), eq(schema.logHistory.path, path)))
+      .orderBy(desc(schema.logHistory.id)).offset(Math.max(1, keep));
+    for (const o of old) await db.delete(schema.logHistory).where(eq(schema.logHistory.id, o.id));
+  }
   return row?.id ?? null;
 }
 

@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import "../styles/load.css";
 import "../styles/base.css";
 import "../styles/theme.css";
-import "../styles/dynamic.css";
 import "../styles/lightbox.css";
 import "../styles/custom.css";
 
@@ -10,8 +9,8 @@ export const metadata: Metadata = { title: "Log-Hog-Next", description: "Watch l
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <body>{children}</body>
+    <html lang="en" suppressHydrationWarning>
+      <body suppressHydrationWarning>{children}</body>
     </html>
   );
 }

@@ -62,3 +62,27 @@ export function asList(v: unknown): string[] {
   return [];
 }
 export const moduleOff = (raw: RawSettings, key: string) => asList(raw.moduleDisabledList).includes(key);
+
+/** Confirmation prompts: popupWarnings is true (always ask), false (never ask) or custom (per-prompt switches). */
+export function warnOn(raw: RawSettings, key: "saveSettings" | "blankFolder" | "deleteLog" | "removeFolder" | "versionCheck"): boolean {
+  const mode = String(raw.popupWarnings ?? "true");
+  if (mode === "false") return false;
+  if (mode === "custom") return asBool(raw[key], true);
+  return true;
+}
+
+/** Turns the Date Text Format choice (preset, hidden or custom pieces) into a template, or null to hide timestamps. */
+export function dateTemplate(raw: RawSettings): string | null {
+  const DEFAULT = "MM/|DD/|YYYY |hh:|mm:|ss";
+  const v = String(raw.dateTextFormat ?? DEFAULT);
+  if (v === "hidden") return null;
+  if (v === "default") return DEFAULT;
+  if (v !== "custom") return v;
+  const none = (x: unknown) => (String(x ?? "none") === "none" ? "" : String(x));
+  const parts: string[] = [];
+  for (let i = 0; i < 10; i++) {
+    const m = none(raw[`DateFormat-${i}-M`]);
+    if (m) parts.push(none(raw[`DateFormat-${i}-D1`]) + m + none(raw[`DateFormat-${i}-D2`]));
+  }
+  return parts.length ? parts.join("|") : DEFAULT;
+}

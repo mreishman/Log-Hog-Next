@@ -9,9 +9,14 @@ import { lineCount, signature, signatureChanged, tail, tailWithGrep } from "../s
 import { toBytes, trimLines } from "../src/lib/logs/trim";
 import { convertLegacyConfig } from "../src/lib/legacy";
 import { settingsSchema } from "../src/lib/settings";
+import { parseLine } from "../src/lib/lineFormat";
+import { resolveWatchFiles } from "../src/lib/logs/poll";
 
 let dir: string;
-beforeAll(async () => { dir = await mkdtemp(join(tmpdir(), "loghog-")); });
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), "loghog-"));
+  process.env.LOGHOG_ROOTS = dir; // resolveWatchFiles only reads inside the allowed roots
+});
 afterAll(async () => { await rm(dir, { recursive: true, force: true }); });
 
 describe("read", () => {
@@ -119,5 +124,58 @@ describe("format", () => {
     expect(ctx.lines).toEqual([{ n: 4, text: "L4" }, { n: 5, text: "L5" }, { n: 6, text: "L6" }]);
     const missing = await contextFor({ match: "m", path: join(dir, "nope.php"), line: 1 }, { padding: 1, permissions: "never", alternatives: [], viewAlternatives: [], roots: [dir] });
     expect(missing.error).toBeTruthy();
+  });
+});
+
+describe("line timestamps", () => {
+  const tpl = "MM/|DD/|YYYY |hh:|mm:|ss";
+  it("recognises ISO, US and common-log formats", () => {
+    expect(parseLine("2026-11-23T09:44:09Z boom", tpl, true)).toEqual({ ts: "11/23/2026 09:44:09", text: "boom" });
+    expect(parseLine("11/23/2026 09:44:09 ERROR pay", tpl, true)).toEqual({ ts: "11/23/2026 09:44:09", text: "ERROR pay" });
+    expect(parseLine('[23/Nov/2026:09:44:09 +0000] "GET /"', tpl, true)).toEqual({ ts: "11/23/2026 09:44:09", text: '"GET /"' });
+  });
+  it("leaves other lines alone and honours the enable switch", () => {
+    expect(parseLine("no date here", tpl, true)).toEqual({ ts: null, text: "no date here" });
+    expect(parseLine("11/23/2026 09:44:09 x", tpl, false).ts).toBeNull();
+  });
+});
+
+describe("watch list rules", () => {
+  const day = 86_400_000;
+  type W = Parameters<typeof resolveWatchFiles>[0][number];
+  const entry = (over: Partial<W>): W => ({ id: 1, profile: "default", name: "", path: dir, kind: "folder", pattern: ".log$", recursive: false, alertEnabled: true, excludeTrim: false, grepFilter: "", autoDeleteFiles: "", groupName: "", saveGroup: false, sortOrder: 0, fileInfo: {}, ...over });
+  const make = async (name: string, ageDays: number) => {
+    const p = join(dir, name);
+    await writeFile(p, "a\nneedle\nb\n");
+    const t = new Date(Date.now() - ageDays * day);
+    await utimes(p, t, t);
+    return p;
+  };
+
+  it("auto-deletes files unchanged for more than N days, except those marked Exclude Delete", async () => {
+    const old = await make("wr-old.log", 10);
+    const keep = await make("wr-keep.log", 10);
+    const fresh = await make("wr-fresh.log", 1);
+    const files = await resolveWatchFiles([entry({ autoDeleteFiles: "5", fileInfo: { [keep]: { Include: true, Trim: false, Delete: true, Name: "", Alert: true } } })]);
+    const names = files.map((f) => f.path);
+    expect(names).toContain(keep);
+    expect(names).toContain(fresh);
+    expect(names).not.toContain(old);
+    await expect(readFile(old)).rejects.toThrow();
+  });
+
+  it("merges per-file overrides and skips archived entries", async () => {
+    const p = await make("wr-override.log", 0);
+    const info = { [p]: { Include: true, Trim: true, Delete: false, Name: "Custom", Alert: false, GrepFilter: "needle" } };
+    const [file] = (await resolveWatchFiles([entry({ pattern: "wr-override", fileInfo: info })])).filter((f) => f.path === p);
+    expect(file?.eff).toMatchObject({ name: "Custom", alert: false, excludeTrim: true, grepFilter: "needle" });
+    expect(await resolveWatchFiles([entry({ pattern: "wr-override", saveGroup: true })])).toEqual([]);
+  });
+
+  it("lets a directly watched file win over a folder match", async () => {
+    const p = await make("wr-direct.log", 0);
+    const files = await resolveWatchFiles([entry({ pattern: "wr-direct" }), entry({ id: 2, kind: "file", path: p, name: "Direct" })]);
+    expect(files.filter((f) => f.path === p)).toHaveLength(1);
+    expect(files.find((f) => f.path === p)?.eff.name).toBe("Direct");
   });
 });

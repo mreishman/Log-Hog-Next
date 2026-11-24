@@ -1,0 +1,14 @@
+services:
+  loghog:
+    build: .
+    image: loghog:local
+    ports:
+      - "1337:80"
+    volumes:
+      - loghog-local:/var/www/html/local
+      - loghog-history:/var/www/html/tmp
+      - ${LOGHOG_LOG_DIR:-/var/www/logs}:/var/www/logs:ro
+
+volumes:
+  loghog-local:
+  loghog-history:

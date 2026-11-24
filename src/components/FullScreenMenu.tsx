@@ -6,8 +6,8 @@ import { HistoryView } from "./HistoryView";
 import { SettingsSection } from "./SettingsSection";
 import { WatchlistPanel } from "./WatchlistPanel";
 
-export type MenuView = "about" | "history" | "notifications" | "settings" | "watchlist";
-export interface Notification { id: number; name: string; path: string; at: number; viewed: boolean }
+export type MenuView = "none" | "about" | "history" | "notifications" | "settings" | "watchlist";
+export interface Notification { id: number; name: string; path: string; at: number; viewed: boolean; preview?: string[] }
 
 interface Props {
   view: MenuView | null;
@@ -29,6 +29,8 @@ export function FullScreenMenu(p: Props) {
   const [addReq, setAddReq] = useState<{ kind: "file" | "folder" | "other"; n: number } | null>(null);
   const [more, setMore] = useState(asBool(p.raw.logShowMoreOptions, false));
   const request = (kind: "file" | "folder" | "other") => setAddReq((r) => ({ kind, n: (r?.n ?? 0) + 1 }));
+  const [previewId, setPreviewId] = useState<number | null>(null);
+  const smallScreen = typeof window !== "undefined" && window.innerWidth < 800 && asBool(p.raw.notificationPreviewHideWidth, true);
   const [aboutTab, setAboutTab] = useState<"about" | "changelog">("about");
   const groups = useMemo(() => sectionsByGroup(), []);
   const open = p.view !== null;
@@ -100,7 +102,8 @@ export function FullScreenMenu(p: Props) {
               <div key={n.id} className="notificationContainer"><div className="notificationDiv addBorder themeDiv"><span><table><tbody>
                 <tr><td className="actionView" rowSpan={2}>{n.viewed ? "" : "•"}</td><td className="actionTime" rowSpan={2}>{new Date(n.at).toLocaleTimeString()}</td>
                   <td className="notificationText"><b>{n.name}</b></td><td className="actionLink2"><span onClick={() => p.onRemoveNotification(n.id)}>X</span></td></tr>
-                <tr><td className="actionLink"><span className="linkSmall" onClick={() => { p.onViewNotification(n); p.setView(null); }}>View</span></td></tr>
+                <tr><td className="actionLink"><span className="linkSmall" onClick={() => { p.onViewNotification(n); p.setView(null); }}>View</span>{n.preview?.length && !smallScreen ? <> <span className="linkSmall" onClick={() => setPreviewId(previewId === n.id ? null : n.id)}>{previewId === n.id ? "Hide preview" : "Preview"}</span></> : null}</td></tr>
+                {previewId === n.id && n.preview && <tr><td colSpan={4}><pre className="notificationPreview" style={{ margin: "6px 0 0", maxHeight: 220, overflow: "auto", whiteSpace: "pre-wrap", fontSize: 12 }}>{n.preview.join("\n")}</pre></td></tr>}
               </tbody></table></span></div></div>
             ))}
             {p.notifications.length > 0 && <div className="notificationButtons"><table className="buttonTable addBorderTop"><tbody><tr><th><span className="linkSmall" onClick={p.onClearNotifications}>Clear</span></th></tr></tbody></table></div>}

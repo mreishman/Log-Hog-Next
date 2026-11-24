@@ -1,7 +1,8 @@
 "use client";
 
 import { Fragment, useState } from "react";
-import { asBool, asList, optionsOf, toList, type RawSettings, type RowDef, type SectionDef, type VarDef } from "@/lib/legacy-settings";
+import { fontStack } from "@/lib/settingsStyle";
+import { asBool, asList, asNum, optionsOf, toList, type RawSettings, type RowDef, type SectionDef, type VarDef } from "@/lib/legacy-settings";
 
 interface Props {
   section: SectionDef;
@@ -145,7 +146,8 @@ export function SettingsSection({ section, values, onSaved }: Props) {
       if ((row.custom ?? "").includes("logSelectedFirstLoad")) {
         return <li key={i}><span className="settingsBuffer"> First Log Select: </span><input value={String(current("logSelectedFirstLoad") ?? "")} onChange={(e) => set("logSelectedFirstLoad")(e.target.value)} placeholder="path of log to select on load" /></li>;
       }
-      return null; // live-preview blocks from the PHP version
+      if (section.menu.id === "fullScreenMenuLogStyle" && i === 0) return <li key={i}><LogStylePreview get={current} /></li>;
+      return null; // other live-preview blocks from the PHP version
     }
     return null;
   }
@@ -170,5 +172,35 @@ export function SettingsSection({ section, values, onSaved }: Props) {
         )}
       </div>
     </form>
+  );
+}
+
+
+const SAMPLE = [
+  "16:05:04 [hphp] [28] BootStats: servers started done, took 2ms wall, 4ms cpu, 1 MB RSS",
+  "16:05:04 [hphp] [29] all servers started",
+  "16:05:04 [hphp] [30] BootStats: all done, took 188ms wall, 188ms cpu, 137 MB RSS total",
+  "16:05:04 [hphp] [31] BootStats: ExecutionContext = 0ms wall, 0ms cpu, 0 MB RSS",
+  "16:05:04 [hphp] [32] BootStats: ExtensionRegistry::moduleInit = 118ms wall, 120ms cpu, 7 MB RSS",
+  "16:05:04 [hphp] [33] BootStats: PageletServer::Restart = 0ms wall, 0ms cpu, 0 MB RSS",
+];
+
+/** Live example of the Log Style settings, updated as the dropdowns and colour pickers change (before saving). */
+function LogStylePreview({ get }: { get: (k: string) => unknown }) {
+  const border = asBool(get("logLineBorder"));
+  const pad = asNum(get("logLinePadding"), 6);
+  return (
+    <div style={{ margin: "4px 0 12px" }}>
+      <div style={{ padding: "4px 8px", background: "var(--raised)", border: "1px solid var(--line)", borderBottom: 0, borderRadius: "8px 8px 0 0", color: "var(--muted)" }}>Example</div>
+      <div style={{
+        maxHeight: 260, overflow: "auto", border: "1px solid var(--line)", borderRadius: "0 0 8px 8px",
+        background: String(get("backgroundColor") ?? "#292929"), color: String(get("logFontColor") ?? "#FFFFFF"),
+        fontFamily: fontStack(get("fontFamily")) ?? "var(--mono)", fontSize: `${asNum(get("logFontSize"), 100)}%`,
+      }}>
+        {SAMPLE.map((l, i) => (
+          <div key={i} style={{ padding: `${pad / 2}px 8px`, whiteSpace: "pre-wrap", borderBottom: border ? `${asNum(get("logLineBorderHeight"), 1)}px solid ${String(get("logLineBorderColor") ?? "#FFFFFF")}` : undefined }}>{l}</div>
+        ))}
+      </div>
+    </div>
   );
 }

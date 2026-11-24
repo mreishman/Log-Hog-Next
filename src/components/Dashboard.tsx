@@ -110,6 +110,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
       const bumped: string[] = [];
       const newUpdates: Update[] = [];
       const freshNow: Record<string, number> = {};
+      const addedBy: Record<string, string[]> = {};
       for (const r of data.results) {
         const m = meta.get(r.path);
         const skip = singlePausedRef.current[r.path] && !force;
@@ -118,7 +119,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
         next[r.path] = skip && old ? old : r.unchanged && old ? old : r;
         if (!skip && !r.unchanged && old && r.log !== old.log) {
           const added = diffLines(old.log ?? "", r.log ?? "").filter((d) => d.op === "inserted").map((d) => d.line);
-          freshNow[r.path] = added.length;
+          freshNow[r.path] = added.length; addedBy[r.path] = added;
           if (m?.alert && added.length) {
             newUpdates.push({ id: ++idRef.current, path: r.path, name: label(m), lines: added.slice(-200), at: Date.now(), fresh: true });
             if (r.path !== activeRef.current) bumped.push(r.path);
@@ -132,7 +133,11 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
         const rr = rawRef.current;
         const badge = asBool(rr.notificationNewLineBadge, true), hl = asBool(rr.notificationNewLineHighlight, true), dd = asBool(rr.notificationNewLineDropdown, true);
         if (badge || hl) setUnread((u) => { const n = { ...u }; for (const p of bumped) n[p] = (n[p] ?? 0) + 1; return n; });
-        if (dd) setNotes((n) => [...bumped.map((p) => ({ id: ++idRef.current, name: label(meta.get(p)), path: p, at: Date.now(), viewed: false })), ...n].slice(0, 50));
+        if (dd) {
+          const cnt = Math.max(1, asNum(rr.notificationPreviewLineCount, 50)), onlyNew = asBool(rr.notificationPreviewOnlyNew);
+          const previewOf = (p: string) => (asBool(rr.notificationPreviewShow, true) ? (onlyNew ? addedBy[p] ?? [] : (next[p]?.log ?? "").split("\n")).slice(-cnt) : undefined);
+          setNotes((n) => [...bumped.map((p) => ({ id: ++idRef.current, name: label(meta.get(p)), path: p, at: Date.now(), viewed: false, preview: previewOf(p) })), ...n].slice(0, 50));
+        }
         if (asBool(rr.notificationInlineShow, true)) {
           setToast(`${bumped.map((p) => label(meta.get(p))).slice(0, 3).join(", ")} updated`);
           setTimeout(() => setToast(null), Math.max(1, asNum(rr.notificationInlineDisplayTime, 3)) * 1000);
@@ -180,6 +185,8 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
       setStep(100, "Finishing loading");
       const first = String(rawRef.current.logSelectedFirstLoad ?? "");
       if (first) setActive((cur) => (logsRef.current[first] ? first : cur));
+      const page = String(rawRef.current.fullScreenMenuDefaultPage ?? "none");   // "none" opens nothing
+      if (["about", "history", "notifications", "settings", "watchlist"].includes(page) && !(page === "history" && moduleOff(rawRef.current, "enableHistory"))) setMenuView(page as MenuView);
       document.title = "Log-Hog-Next";
       setLoading((l) => (l ? { ...l, hidden: true } : l));   // fades out, then removed
       setTimeout(() => !cancelled && setLoading(null), 1500);
@@ -238,6 +245,12 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
     document.title = total && asBool(raw.notificationCountTitle, true) ? `${l}${total}${r} Log-Hog-Next` : "Log-Hog-Next";
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unread, loading === null]);
+
+  /** Page the full-screen menu opens on: the fullScreenMenuDefaultPage setting, or no page when it is "none". */
+  const defaultMenuPage = (): MenuView => {
+    const page = String(raw.fullScreenMenuDefaultPage ?? "none");
+    return (["about", "history", "notifications", "settings", "watchlist"].includes(page) && !(page === "history" && moduleOff(raw, "enableHistory")) ? page : "none") as MenuView;
+  };
 
   /* ---------- actions ---------- */
   const select = (p: string) => {
@@ -436,7 +449,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
       <div className="backgroundForMenus" id="header" ref={headerRef}>
         <div id="menuButtons">
           <span id="menuButtonLeft">
-            {hdr("menuImage", "Menu", "menu.png", () => setMenuView("about"))}
+            {hdr("menuImage", "Menu", "menu.png", () => setMenuView(defaultMenuPage()))}
             {hdr("notificationNotClicked", "Notifications", notes.some((n) => !n.viewed) ? "notificationFull.png" : "notification.png", () => setMenuView("notifications"), asBool(raw.hideNotificationIcon))}
             {hdr("gearImage", "Settings", "Gear.png", () => setSideOpen((s) => !s))}
             {paused ? hdr("playImage", "Play", "Play.png", () => setPaused(false)) : hdr("pauseImage", "Pause", "Pause.png", () => setPaused(true))}

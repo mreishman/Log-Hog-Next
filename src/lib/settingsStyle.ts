@@ -7,6 +7,8 @@ const FONTS: Record<string, string> = {
   Gadget: "Gadget, sans-serif", Arial: "Arial, sans-serif",
 };
 
+export const fontStack = (v: unknown): string | undefined => FONTS[String(v ?? "")];
+
 const color = (v: unknown): string | null => {
   const s = String(v ?? "").trim();
   return /^(#[0-9a-f]{3,8}|[a-z]+|rgba?\([\d\s.,%]+\))$/i.test(s) ? s : null;
@@ -24,14 +26,17 @@ export function settingsCss(raw: RawSettings): string {
   const main = color(raw.mainFontColor), logFont = color(raw.logFontColor);
   if (main && !/^#?fff(fff)?$/i.test(main)) root.push(`--text:${main}`);
   const ff = FONTS[String(raw.fontFamily ?? "")];
-  if (ff && String(raw.fontFamily) !== "monospace") root.push(`--ui:${ff}`);
   if (root.length) out.push(`:root{${root.join(";")}}`);
 
   const size = asNum(raw.logFontSize, 100);
   const logRules: string[] = [];
+  if (ff && String(raw.fontFamily) !== "monospace") logRules.push(`font-family:${ff}`);
   if (size !== 100) logRules.push(`font-size:${size}%`);
   if (logFont && !/^#?fff(fff)?$/i.test(logFont)) logRules.push(`color:${logFont}`);
   if (logRules.length) out.push(`#log td{${logRules.join(";")}}`);
+
+  const lbg = color(raw.backgroundColor);
+  if (lbg && lbg.toUpperCase() !== "#292929") out.push(`#main,#log,#log td,.log{background:${lbg}}`);
 
   const hbg = color(raw.highlightColorBG), hfg = color(raw.highlightColorFont);
   if (hbg || hfg) out.push(`.highlightDiv,.highlight td.highlightDiv{${hbg ? `background:${hbg};` : ""}${hfg ? `color:${hfg};` : ""}}`);
@@ -41,7 +46,7 @@ export function settingsCss(raw: RawSettings): string {
   if (asBool(raw.oneLogCustomStyle) && (obg || ofg)) out.push(`.oneLogBlock,.oneLogLine{${obg ? `background:${obg};` : ""}${ofg ? `color:${ofg};` : ""}}`);
 
   const bc = color(raw.logLineBorderColor), bh = asNum(raw.logLineBorderHeight, 1), lp = asNum(raw.logLinePadding, 6);
-  out.push(`.logLineBorder{height:${bh}px;${bc ? `background:${bc};` : ""}}.logLinePaddingHeight{height:${lp}px}`);
+  out.push(`.logLineBorder{height:${asBool(raw.logLineBorder) ? bh : 0}px;${bc ? `background:${bc};` : ""}}.logLinePaddingHeight{height:${lp}px}`);
 
   const h = decl(raw.scrollBarHandle), t = decl(raw.scrollBarTrack);
   if (h) out.push(`::-webkit-scrollbar-thumb{${h}}`);

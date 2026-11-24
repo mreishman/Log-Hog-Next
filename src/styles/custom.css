@@ -1,2 +1,18 @@
 /* Log-Hog-Next layout fixes that sit on top of the legacy base.css. */
 html { height: 100%; }
+
+/* Log tab colours from the selected Log Tabs Colors theme (variables are set per tab; fall back to the base theme) */
+#menu a.index { background: color-mix(in srgb, var(--tab, transparent) 16%, var(--raised)); color: var(--tab-fg, var(--muted)); }
+#menu a.index:hover { background: color-mix(in srgb, var(--tab, transparent) 28%, var(--raised-2)); color: var(--tab-fg, var(--text)); }
+#menu a.index.updated { background: var(--upd-bg, color-mix(in srgb, var(--tab, transparent) 16%, var(--raised))); color: var(--upd-fg, var(--text)); }
+#menu a.index.active { background: var(--sel-bg, var(--raised-2)); color: var(--sel-fg, #fff); }
+#menu a.index.active.updated { background: var(--updsel-bg, var(--sel-bg, var(--raised-2))); color: var(--updsel-fg, var(--sel-fg, #fff)); }
+
+/* Settings pages: more room between options */
+.settingsDiv ul { padding-top: 12px !important; padding-bottom: 12px !important; }
+.settingsDiv li { padding: 9px 0; line-height: 1.6; }
+.settingsDiv li ul { margin: 6px 0 2px; padding: 0 0 0 26px !important; list-style: disc; }
+.settingsDiv li li { padding: 8px 0; }
+.settingsDiv .settingsBuffer { display: inline-block; min-width: 230px; padding-right: 12px; vertical-align: middle; }
+.settingsDiv .selectDiv { vertical-align: middle; }
+.settingsDiv input[type="text"], .settingsDiv input[type="number"] { vertical-align: middle; }

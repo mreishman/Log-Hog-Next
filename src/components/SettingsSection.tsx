@@ -2,7 +2,7 @@
 
 import { Fragment, useState } from "react";
 import { fontStack } from "@/lib/settingsStyle";
-import { asBool, asList, asNum, optionsOf, toList, type RawSettings, type RowDef, type SectionDef, type VarDef } from "@/lib/legacy-settings";
+import { asBool, asList, asNum, folderThemes, type FolderTheme, type TabColor, optionsOf, toList, type RawSettings, type RowDef, type SectionDef, type VarDef } from "@/lib/legacy-settings";
 
 interface Props {
   section: SectionDef;
@@ -146,6 +146,7 @@ export function SettingsSection({ section, values, onSaved }: Props) {
       if ((row.custom ?? "").includes("logSelectedFirstLoad")) {
         return <li key={i}><span className="settingsBuffer"> First Log Select: </span><input value={String(current("logSelectedFirstLoad") ?? "")} onChange={(e) => set("logSelectedFirstLoad")(e.target.value)} placeholder="path of log to select on load" /></li>;
       }
+      if ((row.custom ?? "").includes("folderColorOptions")) return <li key={i}><FolderColorEditor themes={folderThemes({ folderColorArrays: current("folderColorArrays") })} selected={String(current("currentFolderColorTheme") ?? "")} setThemes={set("folderColorArrays")} setSelected={set("currentFolderColorTheme")} /></li>;
       if (section.menu.id === "fullScreenMenuLogStyle" && i === 0) return <li key={i}><LogStylePreview get={current} /></li>;
       return null; // other live-preview blocks from the PHP version
     }
@@ -201,6 +202,75 @@ function LogStylePreview({ get }: { get: (k: string) => unknown }) {
           <div key={i} style={{ padding: `${pad / 2}px 8px`, whiteSpace: "pre-wrap", borderBottom: border ? `${asNum(get("logLineBorderHeight"), 1)}px solid ${String(get("logLineBorderColor") ?? "#FFFFFF")}` : undefined }}>{l}</div>
         ))}
       </div>
+    </div>
+  );
+}
+
+
+const BLANK: TabColor = { background: "#FFFFFF", fontColor: "#000000" };
+const GROUP_LABELS: [keyof FolderTheme, string][] = [["highlight", "Highlight"], ["active", "Updated"], ["highlightActive", "Updated highlight"]];
+const MAX_MAIN = 5;
+
+/** Two-part swatch: top picks the tab background, bottom picks its font colour. */
+function Swatch({ c, onChange, onRemove }: { c: TabColor; onChange: (c: TabColor) => void; onRemove?: () => void }) {
+  return (
+    <span style={{ display: "inline-flex", flexDirection: "column", width: 26, border: "1px solid var(--line-strong)", borderRadius: 5, overflow: "hidden", position: "relative" }} title={`Background ${c.background} / font ${c.fontColor}`}>
+      <input type="color" aria-label="Background colour" value={c.background} onChange={(e) => onChange({ ...c, background: e.target.value.toUpperCase() })} style={{ width: 26, height: 22, padding: 0, border: 0, background: "none" }} />
+      <input type="color" aria-label="Font colour" value={c.fontColor} onChange={(e) => onChange({ ...c, fontColor: e.target.value.toUpperCase() })} style={{ width: 26, height: 22, padding: 0, border: 0, background: "none" }} />
+      {onRemove && <a onClick={onRemove} title="Remove colour" style={{ position: "absolute", top: -1, right: 1, fontSize: 11, lineHeight: 1, color: "var(--muted)", cursor: "pointer" }}>×</a>}
+    </span>
+  );
+}
+
+function FolderColorEditor({ themes, selected, setThemes, setSelected }: { themes: Record<string, FolderTheme>; selected: string; setThemes: (v: unknown) => void; setSelected: (v: unknown) => void }) {
+  const names = Object.keys(themes);
+  const update = (name: string, fn: (t: FolderTheme) => FolderTheme) => setThemes({ ...themes, [name]: fn(themes[name]!) });
+  const isDefault = (n: string) => /^theme-default-\d+$/.test(n);   // built-in rows cannot be renamed or removed
+  const rename = (from: string, to: string, el: HTMLInputElement) => {
+    const name = to.trim();
+    if (!name || name === from) { el.value = from; return; }
+    if (themes[name]) { el.value = from; return; }              // names must be unique
+    setThemes(Object.fromEntries(Object.entries(themes).map(([k, v]) => [k === from ? name : k, v])));
+    if (selected === from) setSelected(name);
+  };
+  const nextName = () => { let n = names.length + 1; while (themes[`theme-custom-${n}`]) n++; return `theme-custom-${n}`; };
+  const addRow = () => {
+    const base = themes[selected] ?? themes[names[0] ?? ""];
+    const name = nextName();
+    setThemes({ ...themes, [name]: base ? JSON.parse(JSON.stringify(base)) as FolderTheme : { main: { "main-1": { background: "#6B8E23", fontColor: "#FFFFFF" } }, highlight: { "highlight-1": { ...BLANK } }, active: { "active-1": { background: "#912A2C", fontColor: "#000000" } }, highlightActive: { "highlightActive-1": { background: "#FFDDFF", fontColor: "#000000" } } } });
+  };
+  const setOne = (t: FolderTheme, g: keyof FolderTheme, c: TabColor): FolderTheme => ({ ...t, [g]: { [`${g}-1`]: c } });
+  const first = (o: Record<string, TabColor> | undefined) => Object.values(o ?? {})[0] ?? BLANK;
+  return (
+    <div style={{ margin: "4px 0" }}>
+      <div style={{ marginBottom: 10 }}><a className="linkSmall" onClick={addRow}>Add Row</a> <span style={{ color: "var(--muted)" }}>Pick the row to use for the log tabs. Add Row copies the selected row; custom rows can be renamed and removed, the built-in rows cannot. Top of each swatch is the tab colour, bottom is its text colour.</span></div>
+      {names.map((name) => {
+        const t = themes[name]!;
+        const main = Object.values(t.main ?? {});
+        return (
+          <div key={name} style={{ display: "flex", alignItems: "center", gap: 14, padding: "6px 0", borderBottom: "1px solid var(--line)", flexWrap: "wrap" }}>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 190 }}>
+              <input type="radio" name="folderColorTheme" checked={selected === name} onChange={() => setSelected(name)} />
+              {isDefault(name) ? name : <input aria-label="Row name" defaultValue={name} style={{ width: 130 }} onBlur={(e) => rename(name, e.currentTarget.value, e.currentTarget)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />}
+            </label>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <span className="settingsBuffer">Main Colors:</span>
+              {main.map((c, i) => (
+                <Swatch key={i} c={c} onChange={(nc) => update(name, (x) => ({ ...x, main: Object.fromEntries(main.map((m, j) => [`main-${j + 1}`, j === i ? nc : m])) }))}
+                  onRemove={main.length > 1 ? () => update(name, (x) => ({ ...x, main: Object.fromEntries(main.filter((_, j) => j !== i).map((m, j) => [`main-${j + 1}`, m])) })) : undefined} />
+              ))}
+              {main.length < MAX_MAIN && <a className="linkSmall" title="Add colour" onClick={() => update(name, (x) => ({ ...x, main: { ...Object.fromEntries(main.map((m, j) => [`main-${j + 1}`, m])), [`main-${main.length + 1}`]: { ...(main[main.length - 1] ?? BLANK) } } }))}>+</a>}
+            </span>
+            {GROUP_LABELS.map(([g, label]) => (
+              <span key={g} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <span className="settingsBuffer">{label}:</span>
+                <Swatch c={first(t[g])} onChange={(nc) => update(name, (x) => setOne(x, g, nc))} />
+              </span>
+            ))}
+            {!isDefault(name) && selected !== name && <a className="linkSmall" title="Remove this custom row" onClick={() => { const rest = { ...themes }; delete rest[name]; setThemes(rest); }}>Remove</a>}
+          </div>
+        );
+      })}
     </div>
   );
 }

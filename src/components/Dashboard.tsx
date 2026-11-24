@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { diffLines } from "@/lib/logs/diff";
-import { asBool, asNum, dateTemplate, moduleOff, warnOn, type RawSettings } from "@/lib/legacy-settings";
+import { asBool, asNum, currentFolderTheme, dateTemplate, moduleOff, warnOn, type RawSettings } from "@/lib/legacy-settings";
 import { settingsCss } from "@/lib/settingsStyle";
 import { parseLine } from "@/lib/lineFormat";
 import { FullScreenMenu, type MenuView, type Notification } from "./FullScreenMenu";
@@ -39,6 +39,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
   const [raw, setRaw] = useState(initialRaw);
   const oneLogOn = asBool(raw.oneLogVisible, true) && !moduleOff(raw, "oneLogEnable");
   const multiOn = !moduleOff(raw, "enableMultiLog");
+  const dirInvert = asBool(raw.logDirectionInvert);
   const filterOn = !moduleOff(raw, "filterEnabled");
 
   const [files, setFiles] = useState<FileMeta[]>([]);
@@ -222,20 +223,27 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
     return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", vis); };
   }, [paused, raw, poll, loading !== null]);
 
-  /* scroll logs to the bottom on update (scrollOnUpdate / scrollEvenIfScrolled / logLoadForceScrollToBot) */
-  useEffect(() => {
-    if (!asBool(raw.scrollOnUpdate, true)) return;
-    const els = document.querySelectorAll<HTMLElement>('[id^="logTd"][id$="Width"]');
-    els.forEach((td) => {
-      const el = td.parentElement?.parentElement?.parentElement?.parentElement as HTMLElement | null | undefined;
-      if (!el) return;
+  /* Logs show their most recent entries: scrolled to the bottom, or to the top when "reverse log text" is on. */
+  const scrollLogs = (force: boolean) => {
+    document.querySelectorAll<HTMLElement>("[data-logscroll]").forEach((el) => {
       const prev = Number(el.dataset.prevH ?? 0);
-      const atBottom = !prev || el.scrollTop + el.clientHeight >= prev - 40;
-      if (!dirInvert && (asBool(raw.scrollEvenIfScrolled, true) || atBottom)) el.scrollTo({ top: el.scrollHeight });
+      const wasAtEdge = !prev || (dirInvert ? el.scrollTop <= 40 : el.scrollTop + el.clientHeight >= prev - 40);
+      if (force || wasAtEdge || asBool(raw.scrollEvenIfScrolled, true)) el.scrollTo({ top: dirInvert ? 0 : el.scrollHeight });
       el.dataset.prevH = String(el.scrollHeight);
     });
+  };
+  // on updates (scrollOnUpdate / scrollEvenIfScrolled)
+  useEffect(() => {
+    if (!asBool(raw.scrollOnUpdate, true)) { document.querySelectorAll<HTMLElement>("[data-logscroll]").forEach((el) => { el.dataset.prevH = String(el.scrollHeight); }); return; }
+    scrollLogs(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [logs]);
+  // when a log is first shown: tab switch, layout change, loading finished, direction setting changed
+  useEffect(() => {
+    const t = setTimeout(() => scrollLogs(true), 0);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, windows, layout, loading === null, dirInvert, menuView === null]);
 
   /* title count (notificationCountTitle) */
   useEffect(() => {
@@ -285,7 +293,6 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
   const hlLine = asBool(raw.filterContentHighlightLine, true);
   const limit = asBool(raw.filterContentLimit, true);
   const pad = asNum(raw.filterContentLinePadding, 3);
-  const dirInvert = asBool(raw.logDirectionInvert);
 
   function renderLines(path: string) {
     const r = logs[path];
@@ -352,7 +359,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
     const a = (id: string, title: string, onClick: () => void, img: string, hide = false) => (
       <a key={id} id={id} title={title} onClick={onClick} style={hide ? { display: "none" } : undefined}><img className="altImage" src={`/img/${img}`} alt={title} title={title} style={{ margin: 5 }} height="20px" /></a>
     );
-    const scroll = (to: "top" | "bottom") => { const el = document.getElementById(`logTd${win}Width`)?.parentElement?.parentElement?.parentElement?.parentElement; if (el) (el as HTMLElement).scrollTo({ top: to === "top" ? 0 : el.scrollHeight }); };
+    const scroll = (to: "top" | "bottom") => { const el = document.getElementById(`logTd${win}Width`)?.querySelector<HTMLElement>("[data-logscroll]"); el?.scrollTo({ top: to === "top" ? 0 : el.scrollHeight }); };
     return (
       <div style={{ display: "block", position: "sticky", top: 0, height: 0, width: 0, padding: 0, zIndex: 3 }}>
         <div className="backgroundForSideBarMenu addBorder" id={`titleContainer${win}`} style={{ display: "inline-block", width: 31, padding: 0, position: "absolute", overflowX: "hidden", left: 0, zIndex: 3, ...pos }}>
@@ -423,6 +430,19 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
 
   const groupKey = (f: FileMeta) => (String(raw.groupByType) === "file" ? f.path : f.group);
   const groupIndex = (f: FileMeta) => (asBool(raw.groupByColorEnabled, true) ? Math.max(0, [...new Set(files.map(groupKey))].indexOf(groupKey(f))) : 0);
+  const tabTheme = currentFolderTheme(raw);
+  const tabVars = (f: FileMeta): React.CSSProperties | undefined => {
+    if (!tabTheme || !asBool(raw.groupByColorEnabled, true)) return undefined;
+    const main = Object.values(tabTheme.main ?? {});
+    const one = (o?: Record<string, { background: string; fontColor: string }>) => Object.values(o ?? {})[0];
+    const m = main.length ? main[groupIndex(f) % main.length] : undefined, hl = one(tabTheme.highlight), up = one(tabTheme.active), uh = one(tabTheme.highlightActive);
+    const v: Record<string, string> = {};
+    if (m) { v["--tab"] = m.background; v["--tab-fg"] = m.fontColor; }
+    if (hl) { v["--sel-bg"] = hl.background; v["--sel-fg"] = hl.fontColor; }
+    if (up) { v["--upd-bg"] = up.background; v["--upd-fg"] = up.fontColor; }
+    if (uh) { v["--updsel-bg"] = uh.background; v["--updsel-fg"] = uh.fontColor; }
+    return v as React.CSSProperties;
+  };
   const groups = [...new Set(files.map((f) => f.group).filter(Boolean))];
   const shownFiles = files.filter((f) => {
     if (asBool(raw.hideEmptyLog) && !(logs[f.path]?.log ?? "").trim() && active !== f.path) return false;
@@ -483,7 +503,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
           </a>
         )}
         {shownFiles.map((f) => (
-          <a key={f.path} title={String(raw.logTitle) === "filePath" ? f.path : lastLine(f.path) || f.path} id={f.path.replace(/\W/g, "")} className={`buttonColor${(groupIndex(f) % 5) + 2} allGroup index Group ${active === f.path ? "active" : ""} ${unread[f.path] ? "updated" : ""}`} onClick={() => select(f.path)}>
+          <a key={f.path} title={String(raw.logTitle) === "filePath" ? f.path : lastLine(f.path) || f.path} id={f.path.replace(/\W/g, "")} className={`buttonColor${(groupIndex(f) % 5) + 2} allGroup index Group ${active === f.path ? "active" : ""} ${unread[f.path] ? "updated" : ""}`} style={tabVars(f)} onClick={() => select(f.path)}>
             {multiOn && winCount > 1 && windows.indexOf(f.path) >= 0 ? <span className="currentWindowNum">{windows.indexOf(f.path) + 1}. </span> : <span className="currentWindowNum" style={{ display: "none" }} />}
             {label(f, raw)} <span className="menuCounter">{unread[f.path] || ""}</span>
           </a>
@@ -522,7 +542,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
                     const path = winPath(i);
                     return (
                       <td key={i} id={`logTd${i}Width`} className="logTdWidth addBorder" onClick={() => setSelectedWin(i)} style={{ padding: 0, verticalAlign: "top", width: `${100 / (multiOn ? cols : 1)}%` }}>
-                        <div style={{ height: winH - 2, overflow: "auto", position: "relative" }}>
+                        <div data-logscroll style={{ height: winH - 2, overflow: "auto", position: "relative" }}>
                           {path && <Toolbar path={path} win={i} height={winH} />}
                           {info === path && path && (
                             <div className="settingsDiv" style={{ margin: "5px 5px 5px 36px", padding: 8 }}>

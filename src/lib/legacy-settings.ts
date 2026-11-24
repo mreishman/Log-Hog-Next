@@ -86,3 +86,23 @@ export function dateTemplate(raw: RawSettings): string | null {
   }
   return parts.length ? parts.join("|") : DEFAULT;
 }
+
+/* ---- Log tab colour themes (legacy "Folder Color Options") ---- */
+export interface TabColor { background: string; fontColor: string }
+export interface FolderTheme {
+  main: Record<string, TabColor>;
+  highlight: Record<string, TabColor>;        // the selected tab
+  active: Record<string, TabColor>;           // a tab with new updates
+  highlightActive: Record<string, TabColor>;  // selected tab with new updates
+}
+export function folderThemes(raw: RawSettings): Record<string, FolderTheme> {
+  let v: unknown = raw.folderColorArrays;
+  if (typeof v === "string") { try { v = JSON.parse(v); } catch { v = null; } }
+  const saved = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, FolderTheme>) : {};
+  // Built-in rows always exist (a saved copy overrides their colours); custom rows follow them.
+  return { ...(DEFAULTS.folderColorArrays as Record<string, FolderTheme>), ...saved };
+}
+export function currentFolderTheme(raw: RawSettings): FolderTheme | null {
+  const all = folderThemes(raw);
+  return all[String(raw.currentFolderColorTheme)] ?? Object.values(all)[0] ?? null;
+}

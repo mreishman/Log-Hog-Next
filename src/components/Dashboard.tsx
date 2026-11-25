@@ -7,6 +7,7 @@ import { settingsCss } from "@/lib/settingsStyle";
 import { parseLine } from "@/lib/lineFormat";
 import { FullScreenMenu, type MenuView, type Notification } from "./FullScreenMenu";
 import { formatOptsFrom, Message, reportLevel } from "./LogMessage";
+import { RandomMascot } from "./Mascots";
 
 interface FileMeta { path: string; name: string; group: string; alert: boolean; size?: number }
 interface Sig { size: number; mtimeMs: number; ino: number }
@@ -1006,15 +1007,17 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
         <>
           <span id="initialLoadContent" className={loading.hidden ? "hidden" : ""}>
             <span id="initialLoadContentContent">
-              <table style={{ width: "100%", height: "100%", padding: 25 }}><tbody>
-                <tr><td>
-                  <h1>Log-Hog-Next</h1>
-                  <h2 id="initialLoadContentInfo">{loading.info}</h2>
-                  <h3><span id="initialLoadContentCountInfo">{loading.count}</span></h3>
-                </td></tr>
-                <tr><th><p><progress id="initialLoadProgress" value={loading.pct} max={100} style={{ width: "100%", height: 10 }} /></p></th></tr>
-                {asBool(raw.enableInitialFileLoadLogging, true) && <tr><td><h4 id="initialLoadContentMoreInfo" style={{ height: 100, maxHeight: 100, overflow: "auto", backgroundColor: "#000", color: "#fff", padding: 10, border: "1px solid #fff", margin: 0, fontWeight: "normal" }}>{loading.lines.map((l, i) => <div key={i}>{l}</div>)}</h4></td></tr>}
-              </tbody></table>
+              <div className="launchCard">
+                <RandomMascot size={132} />
+                <h1>Log-Hog<span>-Next</span></h1>
+                <h2 id="initialLoadContentInfo">{loading.info}</h2>
+                <progress id="initialLoadProgress" value={loading.pct} max={100} />
+                <h3 className="launchCount">
+                  <span id="initialLoadContentCountInfo">{loading.count}</span>
+                  <span>{Math.round(loading.pct)}%</span>
+                </h3>
+                {asBool(raw.enableInitialFileLoadLogging, true) && <h4 id="initialLoadContentMoreInfo">{loading.lines.map((l, i) => <div key={i}>{l}</div>)}</h4>}
+              </div>
             </span>
             <span id="initialLoadContentBlurBackground" />
           </span>

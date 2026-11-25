@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
+  <g stroke="#4A2E2A" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round">
+    <ellipse cx="120" cy="222" rx="94" ry="7" fill="#000" opacity="0.12" stroke="none"/>
+
+    <!-- log -->
+    <rect x="36" y="160" width="168" height="44" rx="6" fill="#A8743F"/>
+    <ellipse cx="36" cy="182" rx="12" ry="22" fill="#7A5230"/>
+    <path d="M52 172 q16 -4 32 0 M160 170 q14 -3 28 0 M54 194 q12 3 24 0 M162 192 q14 3 28 0" fill="none" stroke="#7A5230" stroke-width="3"/>
+    <ellipse cx="204" cy="182" rx="13" ry="22" fill="#E8C089"/>
+    <ellipse cx="204" cy="182" rx="7.5" ry="13" fill="none" stroke="#C99556" stroke-width="2"/>
+    <ellipse cx="204" cy="182" rx="3" ry="5.5" fill="none" stroke="#C99556" stroke-width="2"/>
+
+    <!-- tail -->
+    <path d="M166 134 q14 -2 13 -13 q-1 -8 -8 -5 q-6 4 1 9 q8 5 15 -3" fill="none" stroke="#E07A93" stroke-width="4"/>
+
+    <!-- body -->
+    <ellipse cx="120" cy="138" rx="50" ry="36" fill="#F7A8B8"/>
+
+    <!-- ears -->
+    <path d="M90 72 L82 42 L112 60 Z" fill="#E88AA0"/>
+    <path d="M150 72 L158 42 L128 60 Z" fill="#E88AA0"/>
+    <path d="M91 64 L87 50 L101 59 Z" fill="#FBC4CF" stroke="none"/>
+    <path d="M149 64 L153 50 L139 59 Z" fill="#FBC4CF" stroke="none"/>
+
+    <!-- head -->
+    <circle cx="120" cy="92" r="38" fill="#F7A8B8"/>
+
+    <!-- the log file, unrolling past the log -->
+    <rect x="94" y="128" width="52" height="84" fill="#FFFDF6"/>
+    <rect x="89" y="206" width="62" height="12" rx="6" fill="#F1E6CC"/>
+    <rect x="89" y="122" width="62" height="12" rx="6" fill="#F1E6CC"/>
+  </g>
+
+  <!-- log lines -->
+  <g stroke-width="4" stroke-linecap="round">
+    <line x1="102" y1="146" x2="136" y2="146" stroke="#4CAF7A"/>
+    <line x1="102" y1="158" x2="128" y2="158" stroke="#9AA3AD"/>
+    <line x1="102" y1="170" x2="138" y2="170" stroke="#9AA3AD"/>
+    <line x1="102" y1="182" x2="122" y2="182" stroke="#F5A04A"/>
+    <line x1="102" y1="194" x2="132" y2="194" stroke="#E06666"/>
+  </g>
+
+  <!-- trotters holding the scroll -->
+  <g stroke="#4A2E2A" stroke-width="3.5" stroke-linejoin="round">
+    <circle cx="88" cy="128" r="9" fill="#F7A8B8"/>
+    <circle cx="152" cy="128" r="9" fill="#F7A8B8"/>
+  </g>
+  <path d="M88 121 v6 M152 121 v6" stroke="#9C4A63" stroke-width="2.5" stroke-linecap="round"/>
+
+  <!-- face -->
+  <ellipse cx="92" cy="104" rx="7" ry="4.5" fill="#FF6F91" opacity="0.45"/>
+  <ellipse cx="148" cy="104" rx="7" ry="4.5" fill="#FF6F91" opacity="0.45"/>
+  <circle cx="105" cy="86" r="4.5" fill="#2B2B2B"/>
+  <circle cx="135" cy="86" r="4.5" fill="#2B2B2B"/>
+  <circle cx="106.4" cy="84.6" r="1.5" fill="#fff"/>
+  <circle cx="136.4" cy="84.6" r="1.5" fill="#fff"/>
+  <!-- glasses -->
+  <g fill="#ffffff" fill-opacity="0.25" stroke="#2B2B2B" stroke-width="3">
+    <circle cx="104" cy="86" r="11"/>
+    <circle cx="136" cy="86" r="11"/>
+  </g>
+  <path d="M115 86 q5 -4 10 0" fill="none" stroke="#2B2B2B" stroke-width="3"/>
+  <ellipse cx="120" cy="104" rx="16" ry="11" fill="#F48FA6" stroke="#4A2E2A" stroke-width="3"/>
+  <ellipse cx="114.5" cy="104" rx="2.8" ry="4.2" fill="#9C4A63"/>
+  <ellipse cx="125.5" cy="104" rx="2.8" ry="4.2" fill="#9C4A63"/>
+  <path d="M114 119 q6 4 12 0" fill="none" stroke="#4A2E2A" stroke-width="3" stroke-linecap="round"/>
+</svg>

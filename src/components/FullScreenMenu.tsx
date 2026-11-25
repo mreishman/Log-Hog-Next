@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { asBool, GROUPS, moduleOff, sectionsByGroup, type RawSettings } from "@/lib/legacy-settings";
 import { HistoryView } from "./HistoryView";
+import { RandomMascot } from "./Mascots";
+import { version } from "../../package.json";
 import { SettingsSection } from "./SettingsSection";
 import { WatchlistPanel } from "./WatchlistPanel";
 
@@ -115,8 +117,18 @@ export function FullScreenMenu(p: Props) {
 
       <div style={{ position: "absolute", left: p.view === "notifications" || stacked ? mainW : mainW + 200, right: 0, top: p.view !== "notifications" && stacked ? 86 : 52, bottom: 0, overflow: "auto" }}>
         {p.view === "about" && (aboutTab === "about"
-          ? <div className="settingsDiv" style={{ margin: 10, padding: 10 }}><h2>Log-Hog-Next</h2><p>Watch log files and folders from a browser: live tail, filtering, multi-log view, history and archive. Built with Next.js and PostgreSQL.</p></div>
-          : <div className="settingsDiv" style={{ margin: 10, padding: 10 }}><h2>Changelog</h2><p>10.0 — rewritten in TypeScript on Next.js; configuration moved to PostgreSQL.</p></div>)}
+          ? <div className="settingsDiv aboutHero">
+              <RandomMascot size={168} caption={(name) => <>Today&rsquo;s hog: <b>{name}</b></>} />
+              <div className="aboutText">
+                <h2>Log-Hog<span>-Next</span> <span className="aboutVersion">v{version}</span></h2>
+                <p className="aboutTagline">Watch log files and folders from a browser.</p>
+                <ul className="aboutFeatures">
+                  {["Live tail", "Filtering", "Multi-log view", "History", "Archive"].map((f) => <li key={f}>{f}</li>)}
+                </ul>
+                <p className="aboutBuilt">Built with Next.js and PostgreSQL.</p>
+              </div>
+            </div>
+          : <div className="settingsDiv" style={{ margin: 10, padding: 10 }}><h2>Changelog</h2><p>1.0 — rewritten in TypeScript on Next.js; configuration moved to PostgreSQL.</p></div>)}
         {p.view === "history" && <HistoryView kind={historyKind} />}
         {p.view === "notifications" && (
           <div>

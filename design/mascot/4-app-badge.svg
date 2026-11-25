@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
+  <defs>
+    <clipPath id="badge"><rect x="8" y="8" width="224" height="224" rx="48"/></clipPath>
+  </defs>
+  <rect x="8" y="8" width="224" height="224" rx="48" fill="#1F2430"/>
+  <g clip-path="url(#badge)">
+    <circle cx="198" cy="44" r="11" fill="#F5A04A"/>
+
+    <g stroke="#14171F" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+      <!-- ears -->
+      <path d="M78 82 L66 36 L110 62 Z" fill="#E88AA0"/>
+      <path d="M162 82 L174 36 L130 62 Z" fill="#E88AA0"/>
+      <path d="M80 70 L74 50 L94 62 Z" fill="#FBC4CF" stroke="none"/>
+      <path d="M160 70 L166 50 L146 62 Z" fill="#FBC4CF" stroke="none"/>
+
+      <!-- head peeking over the log -->
+      <circle cx="120" cy="118" r="56" fill="#F7A8B8"/>
+
+      <!-- log -->
+      <rect x="34" y="152" width="172" height="58" rx="8" fill="#A8743F"/>
+      <ellipse cx="34" cy="181" rx="13" ry="29" fill="#7A5230"/>
+      <path d="M58 194 q18 4 36 0 M120 196 q26 4 52 0" fill="none" stroke="#7A5230" stroke-width="3.5"/>
+      <ellipse cx="206" cy="181" rx="15" ry="29" fill="#E8C089"/>
+      <ellipse cx="206" cy="181" rx="9" ry="18" fill="none" stroke="#C99556" stroke-width="2.5"/>
+      <ellipse cx="206" cy="181" rx="3.5" ry="7" fill="none" stroke="#C99556" stroke-width="2.5"/>
+
+      <!-- trotters gripping the log -->
+      <ellipse cx="88" cy="156" rx="14" ry="10" fill="#F7A8B8"/>
+      <ellipse cx="152" cy="156" rx="14" ry="10" fill="#F7A8B8"/>
+    </g>
+    <path d="M88 150 v8 M152 150 v8" stroke="#9C4A63" stroke-width="3" stroke-linecap="round"/>
+
+    <!-- face -->
+    <ellipse cx="84" cy="128" rx="9" ry="5.5" fill="#FF6F91" opacity="0.5"/>
+    <ellipse cx="156" cy="128" rx="9" ry="5.5" fill="#FF6F91" opacity="0.5"/>
+    <circle cx="100" cy="106" r="7" fill="#14171F"/>
+    <circle cx="140" cy="106" r="7" fill="#14171F"/>
+    <circle cx="102.3" cy="103.7" r="2.4" fill="#fff"/>
+    <circle cx="142.3" cy="103.7" r="2.4" fill="#fff"/>
+    <ellipse cx="120" cy="128" rx="22" ry="15" fill="#F48FA6" stroke="#14171F" stroke-width="3.5"/>
+    <ellipse cx="112.5" cy="128" rx="3.8" ry="5.8" fill="#9C4A63"/>
+    <ellipse cx="127.5" cy="128" rx="3.8" ry="5.8" fill="#9C4A63"/>
+  </g>
+</svg>

@@ -54,7 +54,7 @@ Only one theme exists. All colours, fonts and radii are CSS variables at the top
 | `core/php/class/poll.php`, `post/poll.php` | `src/lib/logs/*`, `POST /api/poll` |
 | `diff.php` | `src/lib/logs/diff.ts` |
 
-Fixed by design: shell injection via file names (no `shell_exec`; all reads are in-process), LH-001/002/006/008/009.
+All file reads happen in-process (no `shell_exec`). This also fixes legacy bugs LH-001/002/006/008/009.
 
 ## Features
 

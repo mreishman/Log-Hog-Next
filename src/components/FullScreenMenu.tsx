@@ -120,7 +120,7 @@ export function FullScreenMenu(p: Props) {
           ? <div className="settingsDiv aboutHero">
               <RandomMascot size={168} caption={(name) => <>Today&rsquo;s hog: <b>{name}</b></>} />
               <div className="aboutText">
-                <h2>Log-Hog<span>-Next</span> <span className="aboutVersion">v{version}</span></h2>
+                <h2>Log-Hog&nbsp;<span>Next</span> <span className="aboutVersion">v{version}</span></h2>
                 <p className="aboutTagline">Watch log files and folders from a browser.</p>
                 <ul className="aboutFeatures">
                   {["Live tail", "Filtering", "Multi-log view", "History", "Archive"].map((f) => <li key={f}>{f}</li>)}

@@ -1009,7 +1009,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
             <span id="initialLoadContentContent">
               <div className="launchCard">
                 <RandomMascot size={132} />
-                <h1>Log-Hog<span>-Next</span></h1>
+                <h1>Log-Hog <span>Next</span></h1>
                 <h2 id="initialLoadContentInfo">{loading.info}</h2>
                 <progress id="initialLoadProgress" value={loading.pct} max={100} />
                 <h3 className="launchCount">

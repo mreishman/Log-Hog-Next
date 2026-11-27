@@ -1,4 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
+import { normalize } from "node:path";
 import { allowedRoots, safePath } from "./paths";
 
 export interface FileRef {
@@ -40,7 +41,7 @@ export function extractFileRefs(text: string): FileRef[] {
 export async function mapPath(path: string, alternatives: PathAlternative[]): Promise<string> {
   for (const alt of alternatives) {
     if (alt.from && path.includes(alt.from)) {
-      const candidate = path.replace(alt.from, alt.to);
+      const candidate = normalize(path.replace(alt.from, alt.to)); // one separator style, even on Windows
       try { await stat(candidate); return candidate; } catch { /* try next */ }
     }
   }

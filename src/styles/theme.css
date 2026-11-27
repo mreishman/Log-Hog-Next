@@ -1,5 +1,5 @@
 /*
- * Log-Hog-Next theme. Replaces the legacy theme.css + generated colour block.
+ * Log-Hog Next theme. Replaces the legacy theme.css + generated colour block.
  * Everything colourful goes through the variables below, so a settings-driven generator
  * (the legacy "Main Style" / "Log Tabs Colors" settings) only has to override these on :root.
  *

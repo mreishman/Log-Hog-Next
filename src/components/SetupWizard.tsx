@@ -46,7 +46,7 @@ export function SetupWizard({ initialState, initialRaw }: { initialState: State;
 
         {state === "preStart" && (
           <div className="settingsDiv" style={{ padding: 20 }}>
-            <h2 style={{ marginTop: 0 }}>Thank you for installing Log-Hog-Next.</h2>
+            <h2 style={{ marginTop: 0 }}>Thank you for installing Log-Hog Next.</h2>
             <p>Follow these steps to finish setting up, or accept the default settings and add logs to watch later from the main menu → Watchlist.</p>
             <a className="link" onClick={() => !busy && void go("finished")}>Accept Default Settings</a>{" "}
             <a className="link" onClick={() => !busy && void go("step1")}>Customize Settings (advised)</a>
@@ -56,7 +56,7 @@ export function SetupWizard({ initialState, initialRaw }: { initialState: State;
         {state === "step1" && (
           <>
             <div className="settingsDiv" style={{ padding: 10 }}>
-              <p style={{ marginTop: 0 }}>Watch List: these are the files and folders Log-Hog-Next will watch. Add the logs you want to follow, then save.</p>
+              <p style={{ marginTop: 0 }}>Watch List: these are the files and folders Log-Hog Next will watch. Add the logs you want to follow, then save.</p>
               <a className="linkSmall" onClick={() => request("file")}>Add File</a>
               <a className="linkSmall" onClick={() => request("folder")}>Add Folder</a>
               <a className="linkSmall" onClick={() => request("other")}>Add Other</a>

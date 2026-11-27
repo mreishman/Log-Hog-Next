@@ -1,4 +1,4 @@
-/* Log-Hog-Next layout fixes that sit on top of the legacy base.css. */
+/* Log-Hog Next layout fixes that sit on top of the legacy base.css. */
 html { height: 100%; }
 
 /* Log tab colours from the selected Log Tabs Colors theme (variables are set per tab; fall back to the base theme) */

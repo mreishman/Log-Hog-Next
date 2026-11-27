@@ -1,4 +1,4 @@
-# Log-Hog-Next
+# Log-Hog Next
 
 Next.js (App Router) + TypeScript rewrite of the original PHP Log-Hog. Configuration lives in PostgreSQL instead of generated PHP files.
 

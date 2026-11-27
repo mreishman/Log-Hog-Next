@@ -130,7 +130,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
     const n = notesRef.current;
     const total = asBool(rr.notificationCountViewedOnly, true) ? n.filter((x) => !x.viewed).length : n.length;
     const l = String(rr.notificationTitleCountLeftMod ?? "("), r = String(rr.notificationTitleCountRightMod ?? ")");
-    return total && asBool(rr.notificationCountVisibleTitle, true) ? `${l}${total}${r} Log-Hog-Next` : "Log-Hog-Next";
+    return total && asBool(rr.notificationCountVisibleTitle, true) ? `${l}${total}${r} Log-Hog Next` : "Log-Hog Next";
   };
 
   /* ---------- layout measurements (the legacy page sized #main from the header/menu) ---------- */
@@ -301,7 +301,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
       const asked = new URLSearchParams(window.location.search).get("menu") ?? "";
       const page = MENU_PAGES.includes(asked) ? asked : String(rawRef.current.fullScreenMenuDefaultPage ?? "none");   // "none" opens nothing
       if (MENU_PAGES.includes(page) && !(page === "history" && moduleOff(rawRef.current, "enableHistory"))) setMenuView(page as MenuView);
-      document.title = "Log-Hog-Next";
+      document.title = "Log-Hog Next";
       setLoading((l) => (l ? { ...l, hidden: true } : l));   // fades out, then removed
       setTimeout(() => !cancelled && setLoading(null), 1500);
     })();
@@ -337,7 +337,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
       const t0 = performance.now();
       void poll(force, undefined, ctrl.signal).finally(() => {
         clearTimeout(watchdog);
-        if (timeLog) console.log(`[Log-Hog-Next] poll #${count}${force ? " (refresh all)" : ""}: ${Math.round(performance.now() - t0)}ms`);
+        if (timeLog) console.log(`[Log-Hog Next] poll #${count}${force ? " (refresh all)" : ""}: ${Math.round(performance.now() - t0)}ms`);
         if (!stopped) timer = setTimeout(tick, rate());
       });
     };

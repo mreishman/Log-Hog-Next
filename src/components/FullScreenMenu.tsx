@@ -76,7 +76,7 @@ export function FullScreenMenu(p: Props) {
       <div className="addBorderBottom padding55105 backgroundForSideBarMenu" style={{ height: 52 }}>
         <table width="100%"><tbody><tr>
           <td width="33%"><div onClick={() => p.setView(null)} className="menuImageDiv"><img className="menuImage altImage" src="/img/close.png" height="30px" alt="Close" title="Close" /></div></td>
-          <td width="33%" style={{ textAlign: "center" }}>Log-Hog-Next</td><td width="33%" />
+          <td width="33%" style={{ textAlign: "center" }}>Log-Hog Next</td><td width="33%" />
         </tr></tbody></table>
       </div>
 
@@ -90,7 +90,7 @@ export function FullScreenMenu(p: Props) {
       </ul>
 
       {p.view === "about" && sub("About", <>
-        <li className={aboutTab === "about" ? "selected" : ""} onClick={() => setAboutTab("about")}>About Log-Hog-Next</li>
+        <li className={aboutTab === "about" ? "selected" : ""} onClick={() => setAboutTab("about")}>About Log-Hog Next</li>
         <li className={aboutTab === "changelog" ? "selected" : ""} onClick={() => setAboutTab("changelog")}>Changelog</li>
       </>)}
       {p.view === "history" && sub("History", <>

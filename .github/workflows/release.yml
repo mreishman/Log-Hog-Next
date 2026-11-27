@@ -1,0 +1,70 @@
+name: Release Log-Hog Next
+
+# Push a tag like v1.0.0 to publish mreishman/log-hog-next:1.0.0 and :latest.
+# Needs repo secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN (a Docker Hub write token).
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Docker tag to publish (e.g. 1.0.0 or dev)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: log-hog-next-release
+  cancel-in-progress: false
+
+env:
+  IMAGE: mreishman/log-hog-next
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Work out image tags
+        id: tags
+        env:
+          MANUAL_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            tag="$MANUAL_TAG"
+            tags="$IMAGE:$tag"
+          else
+            tag="${GITHUB_REF_NAME#v}"
+            tags="$IMAGE:$tag,$IMAGE:latest"
+          fi
+          printf 'version=%s\ntags=%s\n' "$tag" "$tags" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Sign in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.version=${{ steps.tags.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

@@ -101,7 +101,7 @@ describe("legacy import", () => {
     expect(settings.moduleDisabledList).toEqual(["x"]);
     expect(watch).toHaveLength(1);
     expect(watch[0]).toMatchObject({ kind: "folder", recursive: true, alertEnabled: false });
-    expect(watch[0]!.fileInfo["/a.log"]).toMatchObject({ Include: false, Trim: true, Name: "A" });
+    expect(watch[0]?.fileInfo?.["/a.log"]).toMatchObject({ Include: false, Trim: true, Name: "A" });
   });
   it("defaults match legacy config.php", () => {
     const d = settingsSchema.parse({});

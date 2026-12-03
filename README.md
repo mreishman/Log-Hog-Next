@@ -27,6 +27,8 @@ npm test
 
 `LOGHOG_ROOTS` limits which directories can be watched or read (default `/var/www/logs`). Set `LOGHOG_PASSWORD` to require a shared password (HTTP Basic).
 
+Live updates use Server-Sent Events with filesystem watchers and a 15-second reconciliation scan for missed changes. If you deploy behind a reverse proxy, configure it to pass through `/api/log-stream` without response buffering.
+
 ## Migrating from the PHP version
 
 The only PHP left is `scripts/export-legacy.php`, a one-off exporter (needs `php` on the machine that has the old install).

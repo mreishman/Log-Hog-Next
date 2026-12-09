@@ -29,6 +29,33 @@ npm test
 
 Live updates use Server-Sent Events with filesystem watchers and a 15-second reconciliation scan for missed changes. If you deploy behind a reverse proxy, configure it to pass through `/api/log-stream` without response buffering.
 
+## Tests and releases
+
+GitHub Actions runs type checking, unit tests, and packaged-app tests on pushes and pull requests targeting `develop` and `main`. The packaged tests exercise first-run setup, settings backups, watch rules, history, and the log dashboard in Chromium. They also check that PostgreSQL data survives app container recreation.
+
+Run the browser tests against a fresh Compose stack with an empty fixture directory. Stop any other stack using ports 1337 or 5432 first.
+
+```sh
+export LOGHOG_LOG_DIR="$(mktemp -d)"
+npm ci
+npx playwright install chromium
+docker compose -p loghog-test up -d --build --wait
+npm run test:e2e
+docker compose -p loghog-test down --volumes
+```
+
+After merging to `main`, tag the release commit with the version in `package.json`. Update both `package.json` and `package-lock.json` together for the next release.
+
+```sh
+git switch main
+git pull --ff-only
+version=$(node -p "require('./package.json').version")
+git tag -a "v$version" -m "Log-Hog Next v$version"
+git push origin "v$version"
+```
+
+The tag workflow reruns CI, publishes Linux amd64 and arm64 images as both `<version>` and `latest` on Docker Hub and GHCR, then creates the GitHub Release with the image digest. Set the GitHub Actions repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` to a Docker Hub account and token with write access to `mreishman/log-hog-next`. GHCR and GitHub Releases use the workflow token.
+
 ## Migrating from the PHP version
 
 The only PHP left is `scripts/export-legacy.php`, a one-off exporter (needs `php` on the machine that has the old install).

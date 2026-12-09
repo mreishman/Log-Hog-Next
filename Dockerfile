@@ -22,6 +22,7 @@ WORKDIR /app
 ENV NODE_ENV=production PORT=1337 HOSTNAME=0.0.0.0 NEXT_TELEMETRY_DISABLED=1
 COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
+COPY --from=build /app/public ./public
 COPY --from=migrate /migrate /migrate
 EXPOSE 1337
 # Apply SQL migrations, then start the server.

@@ -1,17 +1,8 @@
 name: Release Log-Hog Next
 
-# Push a tag like v1.0.0 to publish mreishman/log-hog-next:1.0.0 and :latest.
-# Needs repo secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN (a Docker Hub write token).
-
 on:
   push:
     tags: ['v*']
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Docker tag to publish (e.g. 1.0.0 or dev)'
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -21,50 +12,91 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE: mreishman/log-hog-next
+  DOCKER_IMAGE: docker.io/mreishman/log-hog-next
+  GITHUB_IMAGE: ghcr.io/mreishman/log-hog-next
 
 jobs:
-  publish:
+  version:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    outputs:
+      number: ${{ steps.check.outputs.number }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate release tag
+        id: check
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$GITHUB_REF_NAME" == "v$version" ]] ||
+            { echo "::error::Release tag must match the stable version in package.json"; exit 1; }
+          git merge-base --is-ancestor HEAD origin/main ||
+            { echo "::error::Release tag must point to a commit on main"; exit 1; }
+          echo "number=$version" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: version
+    uses: ./.github/workflows/tests.yml
+
+  publish:
+    needs: [version, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      packages: write
+    env:
+      VERSION: ${{ needs.version.outputs.number }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-
-      - name: Work out image tags
-        id: tags
-        env:
-          MANUAL_TAG: ${{ inputs.tag }}
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            tag="$MANUAL_TAG"
-            tags="$IMAGE:$tag"
-          else
-            tag="${GITHUB_REF_NAME#v}"
-            tags="$IMAGE:$tag,$IMAGE:latest"
-          fi
-          printf 'version=%s\ntags=%s\n' "$tag" "$tags" >> "$GITHUB_OUTPUT"
-
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
-
-      - name: Sign in to Docker Hub
-        uses: docker/login-action@v3
+      - uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Build and push
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish both images
+        id: image
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ steps.tags.outputs.tags }}
+          tags: |
+            ${{ env.DOCKER_IMAGE }}:${{ env.VERSION }}
+            ${{ env.DOCKER_IMAGE }}:latest
+            ${{ env.GITHUB_IMAGE }}:${{ env.VERSION }}
+            ${{ env.GITHUB_IMAGE }}:latest
           labels: |
-            org.opencontainers.image.version=${{ steps.tags.outputs.version }}
+            org.opencontainers.image.version=${{ env.VERSION }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            exit 0
+          fi
+          cat > "$RUNNER_TEMP/loghog-release.md" <<EOF
+          ## Container images
+
+          - Docker Hub: \`$DOCKER_IMAGE:$VERSION\`
+          - GitHub Container Registry: \`$GITHUB_IMAGE:$VERSION\`
+          - Image index digest: \`$DIGEST\`
+
+          Both images support Linux amd64 and arm64.
+          EOF
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Log-Hog Next $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/loghog-release.md" --generate-notes

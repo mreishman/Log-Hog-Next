@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -15,7 +15,7 @@ import { defaultSettings } from "../src/lib/settings";
 
 let dir: string;
 beforeAll(async () => {
-  dir = await mkdtemp(join(tmpdir(), "loghog-"));
+  dir = await realpath(await mkdtemp(join(tmpdir(), "loghog-")));
   process.env.LOGHOG_ROOTS = dir; // resolveWatchFiles only reads inside the allowed roots
 });
 afterAll(async () => { await rm(dir, { recursive: true, force: true }); });

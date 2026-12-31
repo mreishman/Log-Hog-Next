@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { diffLines } from "@/lib/logs/diff";
 import { asBool, asNum, currentFolderTheme, dateTemplate, LAYOUTS, layoutPresets, moduleOff, presetFor, warnOn, windowCount, type LayoutLetter, type RawSettings } from "@/lib/legacy-settings";
 import { settingsCss } from "@/lib/settingsStyle";
@@ -160,98 +160,107 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
   });
   const queueToast = (name: string, path?: string) => setToasts((t) => [...t, { id: ++idRef.current, name, path, at: Date.now() }].slice(-20));
 
-  /* ---------- polling ---------- */
-  const poll = useCallback(async (force = false, only?: string[], signal?: AbortSignal): Promise<FileMeta[]> => {
-    try {
-      const res = await fetch("/api/poll", { ...json({ sigs: sigs.current, force, only, listOnly: only?.length === 0, lines: linesRef.current }), signal });
-      if (!res.ok) throw new Error(`Poll failed (${res.status})`);
-      const data = (await res.json()) as { files: FileMeta[]; results: Result[] };
-      setError(null);
-      setFailCount(0);
-      setFiles(data.files);
-      const rr = rawRef.current;
-      const present = new Set(data.files.map((f) => f.path));
-      const meta = new Map(data.files.map((f) => [f.path, f]));
-      const alertOf = (p: string) => alertRef.current[p] ?? meta.get(p)?.alert ?? false;
+  const liveRequest = useRef<AbortController | null>(null);
+  const pendingReads = useRef(0);
+  const [liveRevision, restartLive] = useReducer((revision: number) => revision + 1, 0);
 
-      // New log notifications (files that appeared after the first load).
-      if (knownRef.current && asBool(rr.notificationNewLog, true)) {
-        const added = data.files.filter((f) => !knownRef.current!.has(f.path) && alertOf(f.path));
-        for (const f of added) {
-          if (asBool(rr.notificationNewLogHighlight, true)) setNewLogs((n) => [...n, f.path]);
-          if (asBool(rr.notificationNewLogBadge, true)) addNote(f.path, `New Log ${label(f, rr)}`);
-          if (asBool(rr.notificationNewLogDropdown, true) && asBool(rr.notificationInlineShow, true)) queueToast(`New Log ${label(f, rr)}`, f.path);
-        }
-      }
-      if (knownRef.current) knownRef.current = present;
+  const applyLogs = useCallback((data: { files: FileMeta[]; results: Result[] }, force = false) => {
+    setError(null);
+    setFailCount(0);
+    setFiles(data.files);
+    const rr = rawRef.current;
+    const present = new Set(data.files.map((f) => f.path));
+    const meta = new Map(data.files.map((f) => [f.path, f]));
+    const alertOf = (p: string) => alertRef.current[p] ?? meta.get(p)?.alert ?? false;
 
-      const prev = logsRef.current;
-      const next: Record<string, Result> = {};
-      for (const [p, v] of Object.entries(prev)) if (present.has(p)) next[p] = v; // files not polled this round keep their log
-      const bumped: string[] = [];
-      const newUpdates: Update[] = [];
-      const freshNow: Record<string, number> = {};
-      const addedBy: Record<string, string[]> = {};
-      for (const r of data.results) {
-        const m = meta.get(r.path);
-        const skip = singlePausedRef.current[r.path] && !force;
-        if (r.sig && !skip) sigs.current[r.path] = r.sig;
-        const old = prev[r.path];
-        next[r.path] = skip && old ? old : r.unchanged && old ? old : r;
-        if (!skip && !r.unchanged && old && r.log !== old.log) {
-          const added = diffLines(old.log ?? "", r.log ?? "").filter((d) => d.op === "inserted").map((d) => d.line);
-          freshNow[r.path] = added.length; addedBy[r.path] = added;
-          if (alertOf(r.path) && added.length) {
-            newUpdates.push({ id: ++idRef.current, path: r.path, name: label(m), lines: added.slice(-200), at: Date.now(), fresh: true });
-            // Logs on screen (any multi-log window) are not "unread"; legacy checkIfDisplay.
-            if (!shownRef.current.includes(r.path)) bumped.push(r.path);
-          }
-        }
+    // New log notifications (files that appeared after the first load).
+    if (knownRef.current && asBool(rr.notificationNewLog, true)) {
+      const added = data.files.filter((f) => !knownRef.current!.has(f.path) && alertOf(f.path));
+      for (const f of added) {
+        if (asBool(rr.notificationNewLogHighlight, true)) setNewLogs((n) => [...n, f.path]);
+        if (asBool(rr.notificationNewLogBadge, true)) addNote(f.path, `New Log ${label(f, rr)}`);
+        if (asBool(rr.notificationNewLogDropdown, true) && asBool(rr.notificationInlineShow, true)) queueToast(`New Log ${label(f, rr)}`, f.path);
       }
-      logsRef.current = next;
-      setLogs(next);
-      if (Object.keys(freshNow).length) { const at = Date.now(); setFresh((f) => ({ ...f, ...Object.fromEntries(Object.entries(freshNow).map(([p, n]) => [p, { n, at }])) })); }
-      if (bumped.length && !(asBool(rr.oneLogVisibleDisableUpdate) && activeRef.current === ONE_LOG) && asBool(rr.notificationNewLine, true) && asBool(rr.offscreenLogNotify, true)) {
-        const badge = asBool(rr.notificationNewLineBadge, true), hl = asBool(rr.notificationNewLineHighlight, true), dd = asBool(rr.notificationNewLineDropdown, true);
-        // "Auto show log on update": switch to the updated log instead of marking its tab.
-        if (asBool(rr.autoMoveUpdateLog)) selectRef.current(bumped[bumped.length - 1]!);
-        else if (hl) setUnread((u) => { const n = { ...u }; for (const p of bumped) n[p] = (n[p] ?? 0) + (addedBy[p]?.length ?? 1); return n; });
-        const cnt = Math.max(1, asNum(rr.notificationPreviewLineCount, 50)), onlyNew = asBool(rr.notificationPreviewOnlyNew);
-        const previewOf = (p: string) => (asBool(rr.notificationPreviewShow, true) ? (onlyNew ? addedBy[p] ?? [] : (next[p]?.log ?? "").split("\n")).slice(-cnt) : undefined);
-        for (const p of bumped) {
-          const name = label(meta.get(p), rr);
-          if (badge) addNote(p, name, previewOf(p));
-          if (dd && asBool(rr.notificationInlineShow, true)) queueToast(`${name} Update (${addedBy[p]?.length ?? 1})`, p);
-        }
-        if (asBool(rr.flashTitleUpdateLog) && document.hidden) document.title = "● Log updated";
-      }
-      if (newUpdates.length) {
-        const max = asNum(rr.oneLogMaxLength, 50);
-        setUpdates((u) => {
-          const merge = asBool(rawRef.current.oneLogMergeLast);
-          const list = [...u.map((x) => ({ ...x, fresh: false }))];
-          for (const nu of newUpdates.reverse()) {
-            if (merge && list[0]?.path === nu.path) list[0] = { ...nu, lines: [...list[0].lines, ...nu.lines].slice(-200) };
-            else if (String(rawRef.current.oneLogNewBlockLocation) === "bottom") list.push(nu);
-            else list.unshift(nu);
-          }
-          return list.slice(0, max);
-        });
-      }
-      for (const p of Object.keys(sigs.current)) if (!present.has(p)) delete sigs.current[p];
-      // A removed log can no longer be clicked, so its counts and notifications would never clear.
-      setUnread((u) => (Object.keys(u).some((p) => !present.has(p)) ? Object.fromEntries(Object.entries(u).filter(([p]) => present.has(p))) : u));
-      setNotes((n) => (n.some((x) => !present.has(x.path)) ? n.filter((x) => present.has(x.path)) : n));
-      setActive((cur) => (cur === ONE_LOG || present.has(cur) ? cur : data.files[0]?.path ?? (oneLogOn ? ONE_LOG : "")));
-      return data.files;
-    } catch (e) {
-      const timedOut = e instanceof DOMException && e.name === "AbortError";
-      setError(timedOut ? "Poll request timed out" : e instanceof Error ? e.message : "Poll failed");
-      setFailCount((c) => c + 1);
-      return [];
     }
+    if (knownRef.current) knownRef.current = present;
+
+    const prev = logsRef.current;
+    const next: Record<string, Result> = {};
+    for (const [p, v] of Object.entries(prev)) if (present.has(p)) next[p] = v; // files not polled this round keep their log
+    const bumped: string[] = [];
+    const newUpdates: Update[] = [];
+    const freshNow: Record<string, number> = {};
+    const addedBy: Record<string, string[]> = {};
+    for (const r of data.results) {
+      const m = meta.get(r.path);
+      const skip = singlePausedRef.current[r.path] && !force;
+      if (r.sig && !skip) sigs.current[r.path] = r.sig;
+      const old = prev[r.path];
+      next[r.path] = skip && old ? old : r.unchanged && old ? old : r;
+      if (!skip && !r.unchanged && old && r.log !== old.log) {
+        const added = diffLines(old.log ?? "", r.log ?? "").filter((d) => d.op === "inserted").map((d) => d.line);
+        freshNow[r.path] = added.length; addedBy[r.path] = added;
+        if (alertOf(r.path) && added.length) {
+          newUpdates.push({ id: ++idRef.current, path: r.path, name: label(m), lines: added.slice(-200), at: Date.now(), fresh: true });
+          // Logs on screen (any multi-log window) are not "unread"; legacy checkIfDisplay.
+          if (!shownRef.current.includes(r.path)) bumped.push(r.path);
+        }
+      }
+    }
+    logsRef.current = next;
+    setLogs(next);
+    if (Object.keys(freshNow).length) { const at = Date.now(); setFresh((f) => ({ ...f, ...Object.fromEntries(Object.entries(freshNow).map(([p, n]) => [p, { n, at }])) })); }
+    if (bumped.length && !(asBool(rr.oneLogVisibleDisableUpdate) && activeRef.current === ONE_LOG) && asBool(rr.notificationNewLine, true) && asBool(rr.offscreenLogNotify, true)) {
+      const badge = asBool(rr.notificationNewLineBadge, true), hl = asBool(rr.notificationNewLineHighlight, true), dd = asBool(rr.notificationNewLineDropdown, true);
+      // "Auto show log on update": switch to the updated log instead of marking its tab.
+      if (asBool(rr.autoMoveUpdateLog)) selectRef.current(bumped[bumped.length - 1]!);
+      else if (hl) setUnread((u) => { const n = { ...u }; for (const p of bumped) n[p] = (n[p] ?? 0) + (addedBy[p]?.length ?? 1); return n; });
+      const cnt = Math.max(1, asNum(rr.notificationPreviewLineCount, 50)), onlyNew = asBool(rr.notificationPreviewOnlyNew);
+      const previewOf = (p: string) => (asBool(rr.notificationPreviewShow, true) ? (onlyNew ? addedBy[p] ?? [] : (next[p]?.log ?? "").split("\n")).slice(-cnt) : undefined);
+      for (const p of bumped) {
+        const name = label(meta.get(p), rr);
+        if (badge) addNote(p, name, previewOf(p));
+        if (dd && asBool(rr.notificationInlineShow, true)) queueToast(`${name} Update (${addedBy[p]?.length ?? 1})`, p);
+      }
+      if (asBool(rr.flashTitleUpdateLog) && document.hidden) document.title = "● Log updated";
+    }
+    if (newUpdates.length) {
+      const max = asNum(rr.oneLogMaxLength, 50);
+      setUpdates((u) => {
+        const merge = asBool(rawRef.current.oneLogMergeLast);
+        const list = [...u.map((x) => ({ ...x, fresh: false }))];
+        for (const nu of newUpdates.reverse()) {
+          if (merge && list[0]?.path === nu.path) list[0] = { ...nu, lines: [...list[0].lines, ...nu.lines].slice(-200) };
+          else if (String(rawRef.current.oneLogNewBlockLocation) === "bottom") list.push(nu);
+          else list.unshift(nu);
+        }
+        return list.slice(0, max);
+      });
+    }
+    for (const p of Object.keys(sigs.current)) if (!present.has(p)) delete sigs.current[p];
+    // A removed log can no longer be clicked, so its counts and notifications would never clear.
+    setUnread((u) => (Object.keys(u).some((p) => !present.has(p)) ? Object.fromEntries(Object.entries(u).filter(([p]) => present.has(p))) : u));
+    setNotes((n) => (n.some((x) => !present.has(x.path)) ? n.filter((x) => present.has(x.path)) : n));
+    setActive((cur) => (cur === ONE_LOG || present.has(cur) ? cur : data.files[0]?.path ?? (oneLogOn ? ONE_LOG : "")));
+    return data.files;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [oneLogOn]);
+
+  const poll = useCallback(async (force = false, only?: string[]): Promise<FileMeta[]> => {
+    pendingReads.current++;
+    liveRequest.current?.abort();
+    try {
+      const res = await fetch("/api/poll", json({ sigs: sigs.current, force, only, listOnly: only?.length === 0, lines: linesRef.current }));
+      if (!res.ok) throw new Error(`Log read failed (${res.status})`);
+      return applyLogs(await res.json(), force);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Log read failed");
+      setFailCount((count) => count + 1);
+      return [];
+    } finally {
+      if (--pendingReads.current === 0) restartLive();
+    }
+  }, [applyLogs]);
 
   /** Window contents after the first load: last session (logLoadPrevious), else layout preset A, else logSelectedFirstLoad. */
   const initialWindows = (present: Set<string>) => {
@@ -309,7 +318,7 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /* Full screen menu open: after fullScreenMenuPollSwitchDelay seconds, poll at the background rate or pause. */
+  /* Full screen menu open: after fullScreenMenuPollSwitchDelay seconds, deliver updates at the background rate or pause. */
   useEffect(() => {
     if (menuView === null) { setMenuSlow(null); return; }
     const t = setTimeout(() => setMenuSlow(String(raw.fullScreenMenuPollSwitchType) === "Pause" ? "Pause" : "BGrate"), Math.max(0, asNum(raw.fullScreenMenuPollSwitchDelay, 0)) * 1000);
@@ -317,36 +326,68 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [menuView === null, raw.fullScreenMenuPollSwitchType, raw.fullScreenMenuPollSwitchDelay]);
 
+  const isLoading = loading !== null;
   useEffect(() => {
-    if (paused || loading || menuSlow === "Pause") return;
-    const fg = Math.max(100, asNum(raw.pollingRate, 500) * msUnit(raw, "pollingRateType"));
-    const bg = Math.max(100, asNum(raw.backgroundPollingRate, 5000) * msUnit(raw, "backgroundPollingRateType"));
-    const rate = () => (document.hidden || menuSlow === "BGrate" ? bg : fg);
-    const refreshOn = asBool(raw.pollRefreshAllBool, true), refreshEvery = Math.max(1, asNum(raw.pollRefreshAll, 120));
-    // Legacy "Force poll refresh after N": a poll that has not answered after N poll intervals is abandoned and a new one starts.
-    const forceOn = asBool(raw.pollForceTrueBool, true), forceAfter = Math.max(1, asNum(raw.pollForceTrue, 60));
-    const timeLog = asBool(raw.enablePollTimeLogging);
-    let timer: ReturnType<typeof setTimeout>, count = 0, stopped = false;
-    const tick = () => {
-      if (stopped) return;
-      if (document.hidden && pauseHidden) { timer = setTimeout(tick, bg); return; }
-      count++;
-      const force = refreshOn && count % refreshEvery === 0;   // re-read everything every N polls
-      const ctrl = new AbortController();
-      const watchdog = forceOn ? setTimeout(() => ctrl.abort(), forceAfter * fg) : undefined;
-      const t0 = performance.now();
-      void poll(force, undefined, ctrl.signal).finally(() => {
-        clearTimeout(watchdog);
-        if (timeLog) console.log(`[Log-Hog Next] poll #${count}${force ? " (refresh all)" : ""}: ${Math.round(performance.now() - t0)}ms`);
-        if (!stopped) timer = setTimeout(tick, rate());
-      });
+    if (paused || isLoading || menuSlow === "Pause") return;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let connection: AbortController | undefined;
+    const disconnect = () => {
+      clearTimeout(retry);
+      connection?.abort();
     };
-    timer = setTimeout(tick, rate());
-    const vis = () => { if (!document.hidden) document.title = pageTitle(); };   // clears the "● Log updated" flash, keeps the count
-    document.addEventListener("visibilitychange", vis);
-    return () => { stopped = true; clearTimeout(timer); document.removeEventListener("visibilitychange", vis); };
+    const connect = async () => {
+      disconnect();
+      if (pendingReads.current || (document.hidden && pauseHidden)) return;
+      const background = document.hidden || menuSlow === "BGrate";
+      const interval = background
+        ? asNum(raw.backgroundPollingRate, 5000) * msUnit(raw, "backgroundPollingRateType")
+        : asNum(raw.pollingRate, 500) * msUnit(raw, "pollingRateType");
+      const request = new AbortController();
+      connection = liveRequest.current = request;
+      try {
+        const response = await fetch("/api/log-stream", {
+          ...json({ lines: linesRef.current, interval: Math.min(60_000, Math.max(100, interval)) }),
+          signal: request.signal,
+        });
+        if (!response.ok || !response.body) throw new Error(`Log stream failed (${response.status})`);
+        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+        try {
+          let buffer = "";
+          while (!request.signal.aborted) {
+            const { value, done } = await reader.read();
+            if (done || request.signal.aborted) break;
+            buffer += value;
+            let end: number;
+            while ((end = buffer.indexOf("\n\n")) !== -1) {
+              const event = buffer.slice(0, end);
+              buffer = buffer.slice(end + 2);
+              if (event.startsWith("data: ")) applyLogs(JSON.parse(event.slice(6)));
+            }
+          }
+        } finally {
+          await reader.cancel().catch(() => undefined);
+          reader.releaseLock();
+        }
+        if (!request.signal.aborted) throw new Error("Log stream disconnected");
+      } catch (error) {
+        if (request.signal.aborted) return;
+        setError(error instanceof Error ? error.message : "Log stream disconnected");
+        setFailCount((count) => count + 1);
+        retry = setTimeout(() => void connect(), 2000);
+      }
+    };
+    const onVisibility = () => {
+      if (!document.hidden) document.title = pageTitle();
+      void connect();
+    };
+    void connect();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paused, raw, poll, loading !== null, menuSlow, pauseHidden]);
+  }, [paused, isLoading, raw, applyLogs, liveRevision, menuSlow, pauseHidden, singlePaused]);
 
   /* Logs show their most recent entries: scrolled to the bottom, or to the top when "reverse log text" is on. */
   const scrollLogs = (force: boolean) => {
@@ -896,8 +937,8 @@ export function Dashboard({ initialRaw }: { initialRaw: RawSettings }) {
         {failCount > noticeAt && (
           <div className="noticeBar">
             {failCount > warnAt
-              ? <span id="connectionWarning">Warning - {failCount} poll requests have failed. Please check server connectivity or refresh page.</span>
-              : <span id="connectionNotice">Notice - {failCount} poll requests have failed. Please check server connectivity or refresh page.</span>}
+              ? <span id="connectionWarning">Warning - {failCount} log requests have failed. Please check server connectivity or refresh page.</span>
+              : <span id="connectionNotice">Notice - {failCount} log requests have failed. Please check server connectivity or refresh page.</span>}
           </div>
         )}
       </div>
